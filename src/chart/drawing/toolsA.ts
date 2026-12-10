@@ -5,6 +5,7 @@
  */
 import type { Drawing, DrawingKind, DrawingPoint } from '../../lib/drawings'
 import { withAlpha } from '../../lib/theme'
+import { canvasFont } from '../../lib/fonts'
 import type { Coords } from './coords'
 import { distToPolyline, type Pt } from './geometry'
 
@@ -592,7 +593,7 @@ export function renderToolA(
   for (const [from, to] of g.arrows) arrowHead(ctx, from, to, s.color, s.lineWidth)
   if (g.texts.length) {
     ctx.setLineDash([])
-    ctx.font = '11px -apple-system, "Malgun Gothic", sans-serif'
+    ctx.font = `11px ${canvasFont()}`
     ctx.fillStyle = s.color
     for (const t of g.texts) {
       ctx.textAlign = t.align ?? 'left'

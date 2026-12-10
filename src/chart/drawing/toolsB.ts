@@ -5,14 +5,13 @@
  */
 import type { Drawing, DrawingPoint, DrawingStyle } from '../../lib/drawings'
 import { readableTextOn, withAlpha } from '../../lib/theme'
+import { canvasFont } from '../../lib/fonts'
 import { drawVolumeProfile, pocPrice } from '../volumeProfile'
 import type { Coords } from './coords'
 import { distToPolyline, distToSegment, pointInRect, pointInTriangle, type Pt } from './geometry'
 import { fillOf, formatSpan, label, line, measureFont, pct, stroke, type RenderScope } from './render'
 import { profileWidth } from './studies'
 import { anchoredProfileFor, barIndexAt, barsSourceRange, forecastOutcome, patternBars, vwapBands, vwapFor } from './studiesB'
-
-const FONT = '-apple-system, "Malgun Gothic", sans-serif'
 
 /** 꼭짓점마다 붙는 이름(null 이면 없음). 패턴은 상자 라벨, 엘리엇 파동은 글자만. */
 const POINT_NAMES: Partial<Record<Drawing['kind'], (string | null)[]>> = {
@@ -196,7 +195,7 @@ function pointNames(rc: RenderScope, d: Drawing, pts: (Pt | null)[]): void {
     if (elliott) {
       ctx.save()
       ctx.setLineDash([])
-      ctx.font = `bold 12px ${FONT}`
+      ctx.font = `bold 12px ${canvasFont()}`
       ctx.textAlign = 'center'
       ctx.textBaseline = up ? 'bottom' : 'top'
       ctx.fillStyle = d.style.color
@@ -347,7 +346,7 @@ function drawTextBox(rc: RenderScope, d: Drawing, box: TextLayout & { x: number;
   ctx.lineWidth = Math.min(s.lineWidth, 2)
   ctx.stroke()
   ctx.setLineDash([])
-  ctx.font = `${box.size}px ${FONT}`
+  ctx.font = `${box.size}px ${canvasFont()}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = s.text ? palette.text : palette.textDim
@@ -705,7 +704,7 @@ export function renderGroupB(rc: RenderScope, d: Drawing, pts: (Pt | null)[]): v
       ctx.roundRect(box.x, box.y, box.w, box.h, 4)
       ctx.fillStyle = s.color
       ctx.fill()
-      ctx.font = `12px ${FONT}`
+      ctx.font = `12px ${canvasFont()}`
       ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
       ctx.fillStyle = readableTextOn(s.color)

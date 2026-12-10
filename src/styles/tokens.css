@@ -65,9 +65,10 @@
 }
 
 :root {
-  /* Type — same stack as TradingView plus Hangul fallbacks. */
-  --tv-font: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu,
-    'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  /* Type — 프리텐다드(styles/fonts.css). 'Pretendard Tabular' 는 숫자 폭을 고정한 얼굴이다.
+     받기 전·못 받았을 때는 뒤의 시스템 글꼴로 그린다. 캔버스 쪽 목록(lib/fonts.ts)과 맞춘다. */
+  --tv-font: 'Pretendard Tabular', 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont,
+    'Trebuchet MS', Roboto, Ubuntu, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
   --tv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --tv-fs: 14px;
   --tv-fs-sm: 13px;

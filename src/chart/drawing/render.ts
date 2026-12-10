@@ -1,4 +1,5 @@
 import { readableTextOn, withAlpha, type ChartPalette } from '../../lib/theme'
+import { canvasFont } from '../../lib/fonts'
 import type { Drawing, DrawingPoint, DrawingStyle } from '../../lib/drawings'
 import { drawVolumeProfile, pocPrice } from '../volumeProfile'
 import type { Coords } from './coords'
@@ -29,7 +30,7 @@ let measureCtx: CanvasRenderingContext2D | null = null
 
 export function measureFont(size: number): CanvasRenderingContext2D | null {
   measureCtx ??= document.createElement('canvas').getContext('2d')
-  if (measureCtx) measureCtx.font = `${size}px -apple-system, "Malgun Gothic", sans-serif`
+  if (measureCtx) measureCtx.font = `${size}px ${canvasFont()}`
   return measureCtx
 }
 
@@ -172,7 +173,7 @@ export function label(
 ): void {
   ctx.save()
   ctx.setLineDash([])
-  ctx.font = '11px -apple-system, "Malgun Gothic", sans-serif'
+  ctx.font = `11px ${canvasFont()}`
   ctx.textAlign = align
   ctx.textBaseline = 'middle'
   const lines = text.split('\n')
@@ -476,7 +477,7 @@ function drawAngle(rc: RenderScope, d: Drawing, a: Pt, b: Pt): void {
   ctx.stroke()
   const deg = (-ang * 180) / Math.PI
   ctx.setLineDash([])
-  ctx.font = '12px -apple-system, "Malgun Gothic", sans-serif'
+  ctx.font = `12px ${canvasFont()}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = d.style.color
@@ -751,7 +752,7 @@ function drawText(ctx: CanvasRenderingContext2D, d: Drawing, a: Pt): void {
   const text = s.text ?? ''
   ctx.save()
   ctx.setLineDash([])
-  ctx.font = `${size}px -apple-system, "Malgun Gothic", sans-serif`
+  ctx.font = `${size}px ${canvasFont()}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
   ctx.fillStyle = s.color
@@ -773,7 +774,7 @@ function drawNote(rc: RenderScope, d: Drawing, a: Pt): void {
   ctx.fill()
   stroke(ctx, s)
   ctx.stroke()
-  ctx.font = `${box.size}px -apple-system, "Malgun Gothic", sans-serif`
+  ctx.font = `${box.size}px ${canvasFont()}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = s.text ? palette.text : palette.textDim
@@ -804,7 +805,7 @@ function drawMark(ctx: CanvasRenderingContext2D, d: Drawing, a: Pt): void {
   ctx.closePath()
   ctx.fill()
   if (s.text) {
-    ctx.font = '11px -apple-system, "Malgun Gothic", sans-serif'
+    ctx.font = `11px ${canvasFont()}`
     ctx.textAlign = 'center'
     ctx.textBaseline = up ? 'bottom' : 'top'
     ctx.fillText(s.text, a.x, up ? tipY - size : tipY + size)

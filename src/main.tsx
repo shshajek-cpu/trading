@@ -1,10 +1,14 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import './styles/fonts.css'
 import './styles/tokens.css'
 import './index.css'
 import './styles/motion.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { loadFonts } from './lib/fonts'
+
+loadFonts()
 
 // 새 배포의 서비스워커가 페이지를 넘겨받으면 새 버전을 띄워야 한다. 이게 없으면 이미 열었던
 // 사람은 캐시에 남은 옛 화면을 한 번 더 보게 된다(새로고침을 두 번 해야 새 버전이 뜬다).

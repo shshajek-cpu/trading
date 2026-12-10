@@ -1,0 +1,22 @@
+/*
+ * 글꼴 — 프리텐다드(Pretendard, SIL OFL 1.1). 패키지가 주는 가변 글꼴을 글자 묶음 92조각으로 나눠 둔 것을 쓴다:
+ * 화면에 나온 글자가 든 조각만 받는다(영문·숫자 조각 하나 + 쓰인 한글 조각들).
+ */
+@import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+
+/*
+ * 고정폭 숫자(tnum)를 기본으로 켠 얼굴. 위와 같은 파일(영문·숫자 조각)이라 더 받는 것은 없다.
+ * 가격·수량은 자릿수가 바뀌어도 폭이 같아야 흔들리지 않는다. DOM 은 font-variant-numeric 으로도 켤 수 있지만
+ * 캔버스(차트 축·십자선 라벨)는 그럴 수 없어, 글꼴 목록 맨 앞에 이 얼굴을 둔다(--tv-font, lib/fonts.ts).
+ * 조각 번호(91)는 패키지 버전에 묶여 있다 — pretendard 를 올리면 영문·숫자(U+30-39)가 든 조각을 다시 확인한다.
+ * @font-face 의 font-feature-settings 를 모르는 옛 브라우저에서는 숫자 폭만 글자마다 달라진다.
+ */
+@font-face {
+  font-family: 'Pretendard Tabular';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 45 920;
+  src: url('pretendard/dist/web/variable/woff2-dynamic-subset/PretendardVariable.subset.91.woff2') format('woff2-variations');
+  font-feature-settings: 'tnum';
+  unicode-range: U+0020-007E;
+}

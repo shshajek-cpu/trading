@@ -1,7 +1,7 @@
 # UI 가이드 — TradingView 패리티
 
 이 앱은 tradingview.com/chart 의 배치·치수·상호작용·색을 기준으로 다시 짰다.
-겉모습은 **평면(flat)** 이다. 유리·블러·그림자 남용·번들 글꼴은 없다. 색과 치수는 전부
+겉모습은 **평면(flat)** 이다. 유리·블러·그림자 남용은 없다. 글꼴은 프리텐다드 하나다(1절 글꼴). 색과 치수는 전부
 `src/styles/tokens.css` 의 `--tv-*` 변수에서만 가져온다. 데스크톱과 모바일은 상태를 공유하되
 화면 구조는 다르게 그린다.
 
@@ -20,6 +20,13 @@ TradingView 의 코드·CSS·아이콘·로고·자산은 절대 베끼지 않�
 - 테마는 `<html data-theme="dark|light">` 로 전환한다. 다크가 기본. `App` 이 설정 변경 시 `document.documentElement.dataset.theme` 를 갱신한다.
 
 색을 하드코딩하지 않는다. 캔버스(lightweight-charts)만 `lib/theme.ts` 의 `CHART_PALETTES` 로 색을 받는다(십자선 선·라벨 색 포함).
+
+### 글꼴 (styles/fonts.css · lib/fonts.ts)
+
+- 글꼴은 **프리텐다드** 하나다(`pretendard` 패키지의 가변 글꼴, 글자 묶음 92조각 — 화면에 쓰인 글자의 조각만 받는다). 다른 웹 글꼴을 더하지 않는다. 받기 전·못 받았을 때는 시스템 글꼴로 그린다.
+- 글꼴 이름을 직접 쓰지 않고 `var(--tv-font)` 를 쓴다. 맨 앞의 `'Pretendard Tabular'` 는 같은 파일에 고정폭 숫자(tnum)를 기본으로 켠 얼굴이라, 숫자는 어디서나 자릿수가 바뀌어도 폭이 같다.
+- 캔버스에 글자를 그릴 때는 `lib/fonts` 의 `canvasFont()` 를 **그릴 때마다** 부른다(상수로 잡아 두지 않는다). 글꼴을 받기 전에는 시스템 글꼴 목록을, 받은 뒤에는 프리텐다드 목록을 돌려준다 — 캔버스는 글꼴이 늦게 와도 저절로 다시 그리지 않고, lightweight-charts 는 글자 폭을 글꼴 문자열별로 기억하기 때문이다. `Chart` 는 `useFontVersion()` 이 바뀌면 글꼴을 다시 넣어 축 폭을 새로 잰다.
+- `pretendard` 버전은 고정해 둔다. 올리면 `styles/fonts.css` 의 영문·숫자 조각 번호를 다시 확인한다. 글꼴 조각은 서비스워커가 미리 받지 않고(`vite.config.ts`), 한 번 받은 조각만 캐시에서 꺼낸다.
 
 ### 모션 (styles/motion.css)
 
@@ -148,6 +155,8 @@ CSS 그리드 한 판(`.tv-app`), 칸 사이는 `--tv-gap` 거터.
 src/
   index.css                 기본 문서 스타일(리셋·스크롤바·앱 잔손질)
   styles/tokens.css         --tv-* 토큰(색·치수·테마·모션 시간)
+  styles/fonts.css          프리텐다드 불러오기 + 고정폭 숫자 얼굴(Pretendard Tabular)
+  lib/fonts.ts              캔버스 글꼴 목록(canvasFont)·글꼴 미리 받기·도착 알림(useFontVersion)
   styles/motion.css         들어올 때의 움직임·버튼 누름 표시·폰 누름 표시
   App.tsx / App.css         셸 조립 + 셸 스타일 전체
   components/

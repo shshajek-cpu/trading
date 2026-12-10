@@ -28,7 +28,8 @@ import { isChannelKind, isMoveKind, priceBand, PRICE_ALERT_KIND_LABELS, type Pri
 import { isPointerTool, type Drawing, type DrawingTool, type MagnetMode, type NewDrawing } from '../lib/drawings'
 import type { Pin } from '../lib/pins'
 import { SIDE_COLORS } from '../lib/pins'
-import { CHART_PALETTES, CHART_FONT, INDICATOR_PALETTE } from '../lib/theme'
+import { CHART_PALETTES, INDICATOR_PALETTE } from '../lib/theme'
+import { canvasFont, useFontVersion } from '../lib/fonts'
 import type { ChartSettings } from '../lib/chartSettings'
 import type { ChartType, ScaleMode } from '../lib/chartTypes'
 import { registerChart, type ChartHandle } from '../lib/chartRegistry'
@@ -674,7 +675,9 @@ export const Chart = memo(function Chart({
     } as never)
   }, [mainSeries, pricePrecision])
 
-  // ── 5) 캔버스 설정(그리드/크로스헤어색/워터마크/시간대/마지막가격라벨). ─
+  // ── 5) 캔버스 설정(그리드/크로스헤어색/워터마크/시간대/마지막가격라벨/글꼴). ─
+  // 글꼴(또는 글자 조각)이 새로 오면 값이 바뀐다 — 이펙트가 다시 돌아 차트가 그 글꼴로 다시 그린다.
+  const fontVersion = useFontVersion()
   useEffect(() => {
     const chart = chartRef.current
     const series = mainSeries
@@ -684,6 +687,8 @@ export const Chart = memo(function Chart({
     chart.applyOptions({
       layout: {
         textColor: palette.text,
+        // 글꼴이 도착하면 목록 문자열이 바뀐다 — 차트가 축 글자 폭을 새로 재고 다시 그린다.
+        fontFamily: canvasFont(),
         background: { color: 'transparent' },
         panes: { separatorColor: palette.border, separatorHoverColor: `${palette.accent}66` },
       },
@@ -708,11 +713,11 @@ export const Chart = memo(function Chart({
           watermarkRef.current = createTextWatermark(pane, {
             horzAlign: 'center',
             vertAlign: 'center',
-            lines: [{ text: symbol, color: `${palette.textDim}33`, fontSize: 44, fontFamily: CHART_FONT }],
+            lines: [{ text: symbol, color: `${palette.textDim}33`, fontSize: 44, fontFamily: canvasFont() }],
           })
         } else {
           watermarkRef.current.applyOptions({
-            lines: [{ text: symbol, color: `${palette.textDim}33`, fontSize: 44, fontFamily: CHART_FONT }],
+            lines: [{ text: symbol, color: `${palette.textDim}33`, fontSize: 44, fontFamily: canvasFont() }],
           })
         }
       }
@@ -720,7 +725,7 @@ export const Chart = memo(function Chart({
       watermarkRef.current.detach()
       watermarkRef.current = null
     }
-  }, [settings.grid, settings.showWatermark, settings.showLastPriceLabel, settings.timezone, palette, symbol, interval, mainSeries, priceAxisVisible])
+  }, [settings.grid, settings.showWatermark, settings.showLastPriceLabel, settings.timezone, palette, symbol, interval, mainSeries, priceAxisVisible, fontVersion])
 
   // ── 6) 지표 시리즈: 구성이 바뀌면 다시 쌓고, 아니면 데이터만 갱신. ────
   useEffect(() => {
@@ -1531,7 +1536,7 @@ export const Chart = memo(function Chart({
           ctx.fillStyle = palette.background
           ctx.fillRect(0, 0, out.width, header)
           ctx.fillStyle = palette.text
-          ctx.font = `600 14px ${CHART_FONT}`
+          ctx.font = `600 14px ${canvasFont()}`
           ctx.textBaseline = 'middle'
           const last = lastBar()
           const ohlc = last
@@ -1702,7 +1707,7 @@ function createChartWithDefaults(container: HTMLElement): IChartApi {
     layout: {
       background: { color: 'transparent' },
       textColor: '#dbdbdb',
-      fontFamily: CHART_FONT,
+      fontFamily: canvasFont(),
       // 차트 위 TradingView 로고는 끈다. Lightweight Charts 라이선스(Apache-2.0 + NOTICE)가 요구하는
       // tradingview.com 링크는 메뉴 맨 아래 표기(데스크톱 ≡ 서랍·폰 메뉴 탭)로 대신한다.
       attributionLogo: false,

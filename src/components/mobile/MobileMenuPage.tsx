@@ -61,6 +61,12 @@ export function MobileMenuPage({ theme, onThemeChange, rows, install }: MobileMe
             TradingView
           </a>{' '}
           Lightweight Charts™
+          <br />
+          글꼴:{' '}
+          <a href="https://github.com/orioncactus/pretendard" target="_blank" rel="noreferrer">
+            Pretendard
+          </a>{' '}
+          (SIL OFL 1.1)
         </p>
       </div>
     </>

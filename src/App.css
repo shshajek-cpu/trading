@@ -1150,6 +1150,8 @@
 
 .disc-fields label {
   flex: 1;
+  /* 입력칸의 기본 폭(글꼴마다 다르다)보다 좁아질 수 있어야 세 칸이 위젯 폭 안에 들어온다. */
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;

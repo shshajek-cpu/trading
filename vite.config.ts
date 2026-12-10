@@ -66,6 +66,13 @@ export default defineConfig({
             handler: 'NetworkOnly',
           },
           {
+            // 글꼴 조각(프리텐다드 woff2)은 미리 받지 않는다(92조각 3MB) — 화면에 쓰인 글자의 조각만 받고,
+            // 한 번 받은 조각은 캐시에서 꺼낸다. 파일 이름에 내용 해시가 있어 글꼴이 바뀌면 새 이름으로 받는다.
+            urlPattern: /\/assets\/.*\.woff2$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'fonts', expiration: { maxEntries: 120, maxAgeSeconds: 365 * 24 * 60 * 60 } },
+          },
+          {
             // 야후 프록시 — 지난 시세를 서비스워커가 내주면 안 된다.
             urlPattern: /\/api\/yahoo(\?|$)/,
             handler: 'NetworkOnly',

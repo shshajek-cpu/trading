@@ -112,7 +112,3 @@ export function readableTextOn(color: string): string {
   const lum = 0.299 * r + 0.587 * g + 0.114 * b
   return lum > 160 ? '#131722' : '#ffffff'
 }
-
-/** Canvas font; keep in sync with --tv-font in styles/tokens.css. */
-export const CHART_FONT =
-  "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif"

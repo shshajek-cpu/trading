@@ -154,6 +154,7 @@ TradingView식 우클릭 메뉴(차트 영역·그림·가격축·시간축)와 
 ```
 src/
   styles/tokens.css   TradingView 색·치수 토큰(다크/라이트)
+  styles/fonts.css    글꼴(프리텐다드, 쓰인 글자 조각만 받는다) — 캔버스 쪽은 lib/fonts.ts
   components/         셸(TopToolbar, BottomBar, WidgetBar, MainMenuDrawer, 대화상자),
                       ChartCell/Chart, 지표·심볼·알림 대화상자, widgets/, ui/(Popover, Dialog)
   styles/motion.css   들어올 때의 움직임·버튼 누름 표시(규칙은 UI-GUIDE 1절)
@@ -198,6 +199,9 @@ API 키는 쓰지 않는다. 심볼 id 앞머리로 시장을 가른다(`src/lib
 
 Lightweight Charts™는 Apache-2.0이며, 화면에 TradingView 표기와 tradingview.com 링크가 필요하다.
 차트 위 로고는 끄고, 메뉴(데스크톱 ≡ 서랍·폰 메뉴 탭) 맨 아래 "차트 엔진: TradingView Lightweight Charts™" 링크로 이를 충족한다.
+
+글꼴은 [Pretendard](https://github.com/orioncactus/pretendard)(SIL Open Font License 1.1)를 `pretendard` 패키지에서 그대로 가져와 함께 배포한다.
+같은 자리에 "글꼴: Pretendard (SIL OFL 1.1)" 링크를 둔다.
 
 ## 주의
 
