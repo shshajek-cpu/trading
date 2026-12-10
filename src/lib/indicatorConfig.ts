@@ -14,7 +14,17 @@ export type IndicatorKind =
   | 'ema'
   | 'wma'
   | 'vwma'
+  | 'smma'
+  | 'hma'
+  | 'dema'
+  | 'tema'
   | 'bb'
+  | 'bbPercent'
+  | 'bbWidth'
+  | 'envelope'
+  | 'keltner'
+  | 'donchian'
+  | 'supertrend'
   | 'vwap'
   | 'ichimoku'
   | 'psar'
@@ -28,6 +38,12 @@ export type IndicatorKind =
   | 'williamsR'
   | 'mfi'
   | 'adx'
+  | 'momentum'
+  | 'roc'
+  | 'ao'
+  | 'aroon'
+  | 'cmf'
+  | 'trix'
 
 export interface IndicatorInstance {
   id: string
@@ -75,9 +91,20 @@ export interface IndicatorDef {
 }
 
 /** 이동평균 계열 — 새로 추가할 때 색을 팔레트에서 돌려 쓴다. */
-const IS_MA: Partial<Record<IndicatorKind, true>> = { sma: true, ema: true, wma: true, vwma: true }
+const IS_MA: Partial<Record<IndicatorKind, true>> = {
+  sma: true,
+  ema: true,
+  wma: true,
+  vwma: true,
+  smma: true,
+  hma: true,
+  dema: true,
+  tema: true,
+}
 
 const len = (def: number): IndicatorParamDef => ({ key: 'length', label: '기간', default: def, min: 1, max: 1000, step: 1 })
+/** 밴드 폭 배수(표준편차·ATR). */
+const mult = (label: string, def: number): IndicatorParamDef => ({ key: 'mult', label, default: def, min: 0.1, max: 50, step: 0.1 })
 
 /**
  * 멀티 이동평균의 선 6개 기본 기간. 흔히 쓰는 50·100·200·400 을 켜 두고, 앞뒤 한 칸(짧은·긴 선)은 비워 둔다.
@@ -278,6 +305,46 @@ export const INDICATOR_DEFS: Record<IndicatorKind, IndicatorDef> = {
     colors: ['#00bcd4'],
     colorLabels: ['선'],
   },
+  smma: {
+    kind: 'smma',
+    name: '평활이동평균',
+    shortName: 'SMMA',
+    overlay: true,
+    category: '이동평균',
+    params: [len(7)],
+    colors: ['#673ab7'],
+    colorLabels: ['선'],
+  },
+  hma: {
+    kind: 'hma',
+    name: '헐 이동평균',
+    shortName: 'HMA',
+    overlay: true,
+    category: '이동평균',
+    params: [len(9)],
+    colors: ['#2962ff'],
+    colorLabels: ['선'],
+  },
+  dema: {
+    kind: 'dema',
+    name: '이중지수이동평균',
+    shortName: 'DEMA',
+    overlay: true,
+    category: '이동평균',
+    params: [len(9)],
+    colors: ['#43a047'],
+    colorLabels: ['선'],
+  },
+  tema: {
+    kind: 'tema',
+    name: '삼중지수이동평균',
+    shortName: 'TEMA',
+    overlay: true,
+    category: '이동평균',
+    params: [len(9)],
+    colors: ['#e91e63'],
+    colorLabels: ['선'],
+  },
   bb: {
     kind: 'bb',
     name: '볼린저 밴드',
@@ -290,6 +357,78 @@ export const INDICATOR_DEFS: Record<IndicatorKind, IndicatorDef> = {
     ],
     colors: ['#ff6d00', '#2962ff'],
     colorLabels: ['기준선', '상단/하단'],
+  },
+  bbPercent: {
+    kind: 'bbPercent',
+    name: '볼린저 밴드 %B',
+    shortName: 'BB %B',
+    overlay: false,
+    category: '변동성',
+    params: [len(20), mult('표준편차', 2)],
+    colors: ['#26a69a'],
+    colorLabels: ['선'],
+  },
+  bbWidth: {
+    kind: 'bbWidth',
+    name: '볼린저 밴드 폭',
+    shortName: 'BBW',
+    overlay: false,
+    category: '변동성',
+    params: [len(20), mult('표준편차', 2)],
+    colors: ['#00bcd4'],
+    colorLabels: ['선'],
+  },
+  envelope: {
+    kind: 'envelope',
+    name: '엔벨로프',
+    shortName: 'Env',
+    overlay: true,
+    category: '변동성',
+    params: [
+      len(20),
+      { key: 'percent', label: '간격 (%)', default: 10, min: 0.1, max: 100, step: 0.1 },
+      { key: 'exponential', label: '지수이동평균(EMA)으로 계산', default: 0, min: 0, max: 1, kind: 'flag' },
+    ],
+    colors: ['#ff6d00', '#2962ff'],
+    colorLabels: ['기준선', '상단/하단'],
+  },
+  keltner: {
+    kind: 'keltner',
+    name: '켈트너 채널',
+    shortName: 'KC',
+    overlay: true,
+    category: '변동성',
+    params: [
+      len(20),
+      mult('ATR 배수', 2),
+      { key: 'atrLength', label: 'ATR 기간', default: 10, min: 1, max: 1000, step: 1 },
+      { key: 'exponential', label: '지수이동평균(EMA)으로 계산', default: 1, min: 0, max: 1, kind: 'flag' },
+    ],
+    colors: ['#2962ff', '#2962ff'],
+    colorLabels: ['기준선', '상단/하단'],
+  },
+  donchian: {
+    kind: 'donchian',
+    name: '돈치안 채널',
+    shortName: 'DC',
+    overlay: true,
+    category: '변동성',
+    params: [len(20)],
+    colors: ['#ff6d00', '#2962ff'],
+    colorLabels: ['기준선', '상단/하단'],
+  },
+  supertrend: {
+    kind: 'supertrend',
+    name: '슈퍼트렌드',
+    shortName: 'Supertrend',
+    overlay: true,
+    category: '추세',
+    params: [
+      { key: 'atrLength', label: 'ATR 기간', default: 10, min: 1, max: 1000, step: 1 },
+      { key: 'factor', label: '배수', default: 3, min: 0.1, max: 50, step: 0.1 },
+    ],
+    colors: ['#089981', '#f23645'],
+    colorLabels: ['상승 추세', '하락 추세'],
   },
   vwap: {
     kind: 'vwap',
@@ -434,6 +573,66 @@ export const INDICATOR_DEFS: Record<IndicatorKind, IndicatorDef> = {
     colors: ['#8c8c8c', '#089981', '#f23645'],
     colorLabels: ['ADX', '+DI', '-DI'],
   },
+  momentum: {
+    kind: 'momentum',
+    name: '모멘텀',
+    shortName: 'Mom',
+    overlay: false,
+    category: '오실레이터',
+    params: [len(10)],
+    colors: ['#2962ff'],
+    colorLabels: ['선'],
+  },
+  roc: {
+    kind: 'roc',
+    name: '변화율',
+    shortName: 'ROC',
+    overlay: false,
+    category: '오실레이터',
+    params: [len(9)],
+    colors: ['#2962ff'],
+    colorLabels: ['선'],
+  },
+  ao: {
+    kind: 'ao',
+    name: '어썸 오실레이터',
+    shortName: 'AO',
+    overlay: false,
+    category: '오실레이터',
+    params: [],
+    colors: ['#089981', '#f23645'],
+    colorLabels: ['커지는 막대', '줄어드는 막대'],
+  },
+  aroon: {
+    kind: 'aroon',
+    name: '아룬',
+    shortName: 'Aroon',
+    overlay: false,
+    category: '추세',
+    params: [len(14)],
+    colors: ['#fb8c00', '#2962ff'],
+    colorLabels: ['Up', 'Down'],
+  },
+  cmf: {
+    kind: 'cmf',
+    name: '차이킨 자금 흐름',
+    shortName: 'CMF',
+    overlay: false,
+    category: '거래량',
+    params: [len(20)],
+    colors: ['#43a047'],
+    colorLabels: ['선'],
+  },
+  trix: {
+    kind: 'trix',
+    name: 'TRIX',
+    shortName: 'TRIX',
+    overlay: false,
+    category: '오실레이터',
+    params: [len(18)],
+    colors: ['#f23645'],
+    colorLabels: ['선'],
+  },
 }
 
 /** 카테고리 표시 순서(다이얼로그 사이드바). */
@@ -503,6 +702,16 @@ export function indicatorTitle(i: IndicatorInstance): string {
     case 'ema':
     case 'wma':
     case 'vwma':
+    case 'smma':
+    case 'hma':
+    case 'dema':
+    case 'tema':
+    case 'donchian':
+    case 'momentum':
+    case 'roc':
+    case 'aroon':
+    case 'cmf':
+    case 'trix':
     case 'atr':
     case 'cci':
     case 'williamsR':
@@ -511,7 +720,15 @@ export function indicatorTitle(i: IndicatorInstance): string {
     case 'adx':
       return `${def.shortName} ${p.length}`
     case 'bb':
+    case 'bbPercent':
+    case 'bbWidth':
       return `${def.shortName} ${p.length} ${p.mult}`
+    case 'envelope':
+      return `${def.shortName} ${p.length} ${p.percent}`
+    case 'keltner':
+      return `${def.shortName} ${p.length} ${p.mult} ${p.atrLength}`
+    case 'supertrend':
+      return `${def.shortName} ${p.atrLength} ${p.factor}`
     case 'vwap':
     case 'obv':
       return def.shortName

@@ -616,3 +616,269 @@ export function adx<T>(candles: OhlcCandle<T>[], period = 14): AdxResult<T> {
   }
   return { adx: adxLine, plusDI, minusDI }
 }
+
+/* ────────────────────────────────────────────────────────────────────────
+   트레이딩뷰 기본 지표 추가분(이동평균 변형·채널·추세·모멘텀). 위와 같이 모두 순수 함수다.
+   기본값과 계산 순서는 트레이딩뷰 내장 지표를 따른다.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/** 선 값들을 다시 이동평균의 입력(종가 자리)으로 쓴다 — 이동평균의 이동평균 등. */
+function asCloses<T>(points: LinePoint<T>[]): Candle<T>[] {
+  return points.map((p) => ({ time: p.time, close: p.value }))
+}
+
+/**
+ * 같은 봉에서 끝나는 두 선을 끝을 맞춰 합친다. 뒤 선(b)이 더 늦게 시작해야 한다(앞 선을 다시 평활한 선 등) —
+ * 아니면 빈 목록.
+ */
+function combine<T>(a: LinePoint<T>[], b: LinePoint<T>[], f: (x: number, y: number) => number): LinePoint<T>[] {
+  const offset = a.length - b.length
+  if (offset < 0) return []
+  return b.map((p, i) => ({ time: p.time, value: f(a[i + offset].value, p.value) }))
+}
+
+/** 평활 이동평균(SMMA — RMA·Wilder 평활). 첫 값은 단순 평균. */
+export function smma<T>(candles: Candle<T>[], period: number): LinePoint<T>[] {
+  if (!Number.isFinite(period) || period < 1 || candles.length < period) return []
+  let sum = 0
+  for (let i = 0; i < period; i++) sum += candles[i].close
+  let prev = sum / period
+  const out: LinePoint<T>[] = [{ time: candles[period - 1].time, value: prev }]
+  for (let i = period; i < candles.length; i++) {
+    prev = (prev * (period - 1) + candles[i].close) / period
+    out.push({ time: candles[i].time, value: prev })
+  }
+  return out
+}
+
+/** 헐 이동평균(HMA): WMA(2·WMA(n/2) − WMA(n), √n). 지연을 줄인 이동평균. */
+export function hma<T>(candles: Candle<T>[], period: number): LinePoint<T>[] {
+  const n = Math.floor(period)
+  if (!Number.isFinite(n) || n < 1) return []
+  const half = wma(candles, Math.max(1, Math.floor(n / 2)))
+  const full = wma(candles, n)
+  const raw = combine(half, full, (h, f) => 2 * h - f)
+  return wma(asCloses(raw), Math.max(1, Math.floor(Math.sqrt(n))))
+}
+
+/** 이중 지수이동평균(DEMA): 2·EMA − EMA(EMA). */
+export function dema<T>(candles: Candle<T>[], period: number): LinePoint<T>[] {
+  const e1 = ema(candles, period)
+  const e2 = ema(asCloses(e1), period)
+  return combine(e1, e2, (a, b) => 2 * a - b)
+}
+
+/** 삼중 지수이동평균(TEMA): 3·EMA − 3·EMA(EMA) + EMA(EMA(EMA)). */
+export function tema<T>(candles: Candle<T>[], period: number): LinePoint<T>[] {
+  const e1 = ema(candles, period)
+  const e2 = ema(asCloses(e1), period)
+  const e3 = ema(asCloses(e2), period)
+  const o1 = e1.length - e3.length
+  const o2 = e2.length - e3.length
+  return e3.map((p, i) => ({ time: p.time, value: 3 * e1[i + o1].value - 3 * e2[i + o2].value + p.value }))
+}
+
+/** 중심선과 위·아래 선으로 된 채널(엔벨로프·켈트너·돈치안). 볼린저 밴드와 같은 모양이다. */
+export type ChannelResult<T = Time> = BollingerResult<T>
+
+/** 엔벨로프: 이동평균의 위아래 percent %. */
+export function envelope<T>(candles: Candle<T>[], period = 20, percent = 10, exponential = false): ChannelResult<T> {
+  const basis = exponential ? ema(candles, period) : sma(candles, period)
+  const k = percent / 100
+  return {
+    basis,
+    upper: basis.map((p) => ({ time: p.time, value: p.value * (1 + k) })),
+    lower: basis.map((p) => ({ time: p.time, value: p.value * (1 - k) })),
+  }
+}
+
+/** 켈트너 채널: 이동평균(기본 EMA) ± mult × ATR. */
+export function keltner<T>(
+  candles: OhlcCandle<T>[],
+  period = 20,
+  mult = 2,
+  atrPeriod = 10,
+  exponential = true,
+): ChannelResult<T> {
+  const ma = exponential ? ema(candles, period) : sma(candles, period)
+  const range = atr(candles, atrPeriod)
+  // 두 선 모두 마지막 봉에서 끝난다 — 늦게 시작하는 쪽 길이에 맞춘다.
+  const n = Math.min(ma.length, range.length)
+  const basis = ma.slice(ma.length - n)
+  const width = range.slice(range.length - n)
+  return {
+    basis,
+    upper: basis.map((p, i) => ({ time: p.time, value: p.value + mult * width[i].value })),
+    lower: basis.map((p, i) => ({ time: p.time, value: p.value - mult * width[i].value })),
+  }
+}
+
+/** 돈치안 채널: 최근 period 봉의 최고가·최저가와 그 가운데. */
+export function donchian<T>(candles: OhlcCandle<T>[], period = 20): ChannelResult<T> {
+  const n = Math.floor(period)
+  const empty: ChannelResult<T> = { basis: [], upper: [], lower: [] }
+  if (!Number.isFinite(n) || n < 1 || candles.length < n) return empty
+  const basis: LinePoint<T>[] = []
+  const upper: LinePoint<T>[] = []
+  const lower: LinePoint<T>[] = []
+  for (let i = n - 1; i < candles.length; i++) {
+    const high = hh(candles, i, n)
+    const low = ll(candles, i, n)
+    const t = candles[i].time
+    upper.push({ time: t, value: high })
+    lower.push({ time: t, value: low })
+    basis.push({ time: t, value: (high + low) / 2 })
+  }
+  return { basis, upper, lower }
+}
+
+export interface SupertrendResult<T = Time> {
+  line: LinePoint<T>[]
+  /** line 과 같은 자리의 추세: 1 상승(선이 가격 아래), -1 하락(선이 가격 위). */
+  trend: (1 | -1)[]
+}
+
+/**
+ * 슈퍼트렌드. 고저 중간값 ± factor × ATR 로 위·아래 띠를 만들고, 띠는 추세 쪽으로만 좁혀진다.
+ * 종가가 위 띠를 넘으면 상승, 아래 띠를 깨면 하락으로 뒤집힌다. 첫 봉은 하락으로 시작한다(트레이딩뷰와 같다).
+ */
+export function supertrend<T>(candles: OhlcCandle<T>[], period = 10, factor = 3): SupertrendResult<T> {
+  const range = atr(candles, period)
+  const line: LinePoint<T>[] = []
+  const trend: (1 | -1)[] = []
+  if (range.length === 0) return { line, trend }
+  const start = candles.length - range.length
+  let upper = 0
+  let lower = 0
+  let rising = false
+  for (let k = 0; k < range.length; k++) {
+    const i = start + k
+    const c = candles[i]
+    const mid = (c.high + c.low) / 2
+    let u = mid + factor * range[k].value
+    let l = mid - factor * range[k].value
+    if (k > 0) {
+      const prevClose = candles[i - 1].close
+      if (!(l > lower || prevClose < lower)) l = lower
+      if (!(u < upper || prevClose > upper)) u = upper
+      rising = rising ? !(c.close < l) : c.close > u
+    }
+    upper = u
+    lower = l
+    line.push({ time: c.time, value: rising ? l : u })
+    trend.push(rising ? 1 : -1)
+  }
+  return { line, trend }
+}
+
+/** 모멘텀: 종가 − period 봉 전 종가. */
+export function momentum<T>(candles: Candle<T>[], period = 10): LinePoint<T>[] {
+  const n = Math.floor(period)
+  if (!Number.isFinite(n) || n < 1) return []
+  const out: LinePoint<T>[] = []
+  for (let i = n; i < candles.length; i++) out.push({ time: candles[i].time, value: candles[i].close - candles[i - n].close })
+  return out
+}
+
+/** 변화율(ROC, %): period 봉 전 종가 대비 등락률. */
+export function roc<T>(candles: Candle<T>[], period = 9): LinePoint<T>[] {
+  const n = Math.floor(period)
+  if (!Number.isFinite(n) || n < 1) return []
+  const out: LinePoint<T>[] = []
+  for (let i = n; i < candles.length; i++) {
+    const base = candles[i - n].close
+    out.push({ time: candles[i].time, value: base === 0 ? 0 : ((candles[i].close - base) / base) * 100 })
+  }
+  return out
+}
+
+/** 어썸 오실레이터(AO): 고저 중간값의 SMA(5) − SMA(34). */
+export function awesome<T>(candles: OhlcCandle<T>[], fast = 5, slow = 34): LinePoint<T>[] {
+  const mid: Candle<T>[] = candles.map((c) => ({ time: c.time, close: (c.high + c.low) / 2 }))
+  return combine(sma(mid, fast), sma(mid, slow), (f, s) => f - s)
+}
+
+export interface AroonResult<T = Time> {
+  up: LinePoint<T>[]
+  down: LinePoint<T>[]
+}
+
+/**
+ * 아룬: 최근 period+1 봉 안에서 최고가(Up)·최저가(Down)가 나온 뒤 몇 봉 지났는지를 0~100 으로.
+ * 방금 나왔으면 100, period 봉 전이면 0. 같은 값이 여럿이면 가장 최근 봉으로 본다.
+ */
+export function aroon<T>(candles: OhlcCandle<T>[], period = 14): AroonResult<T> {
+  const n = Math.floor(period)
+  const up: LinePoint<T>[] = []
+  const down: LinePoint<T>[] = []
+  if (!Number.isFinite(n) || n < 1) return { up, down }
+  for (let i = n; i < candles.length; i++) {
+    let highAt = i
+    let lowAt = i
+    for (let j = i - 1; j >= i - n; j--) {
+      if (candles[j].high > candles[highAt].high) highAt = j
+      if (candles[j].low < candles[lowAt].low) lowAt = j
+    }
+    const t = candles[i].time
+    up.push({ time: t, value: (100 * (n - (i - highAt))) / n })
+    down.push({ time: t, value: (100 * (n - (i - lowAt))) / n })
+  }
+  return { up, down }
+}
+
+/**
+ * 차이킨 자금 흐름(CMF, -1~1): 봉 안에서 종가가 어디서 끝났는지(위쪽이면 +, 아래쪽이면 −)에 거래량을 곱해
+ * period 봉 동안 모으고, 같은 구간의 거래량 합으로 나눈다.
+ */
+export function cmf<T>(candles: OhlcvCandle<T>[], period = 20): LinePoint<T>[] {
+  const n = Math.floor(period)
+  if (!Number.isFinite(n) || n < 1 || candles.length < n) return []
+  const flow = candles.map((c) => {
+    const range = c.high - c.low
+    return range === 0 ? 0 : ((c.close - c.low - (c.high - c.close)) / range) * c.volume
+  })
+  const out: LinePoint<T>[] = []
+  for (let i = n - 1; i < candles.length; i++) {
+    // 창마다 새로 더한다 — 밀어 가며 더하고 빼면 큰 거래량이 지나간 뒤 오차가 남는다.
+    let flowSum = 0
+    let volumeSum = 0
+    for (let j = i - n + 1; j <= i; j++) {
+      flowSum += flow[j]
+      volumeSum += candles[j].volume
+    }
+    out.push({ time: candles[i].time, value: volumeSum === 0 ? 0 : flowSum / volumeSum })
+  }
+  return out
+}
+
+/** TRIX: 종가 로그를 세 번 지수 평활한 값의 한 봉 변화 × 10000. */
+export function trix<T>(candles: Candle<T>[], period = 18): LinePoint<T>[] {
+  // 로그를 못 구하는 값(0 이하)이 섞이면 계산하지 않는다.
+  if (candles.some((c) => !(c.close > 0))) return []
+  const logs: Candle<T>[] = candles.map((c) => ({ time: c.time, close: Math.log(c.close) }))
+  const smooth = ema(asCloses(ema(asCloses(ema(logs, period)), period)), period)
+  const out: LinePoint<T>[] = []
+  for (let i = 1; i < smooth.length; i++) {
+    out.push({ time: smooth[i].time, value: 10000 * (smooth[i].value - smooth[i - 1].value) })
+  }
+  return out
+}
+
+/** 볼린저 밴드 %B: 종가가 밴드 안 어디에 있는지(하단 0, 상단 1). 밴드 폭이 0 이면 가운데(0.5). */
+export function bollingerPercentB<T>(candles: Candle<T>[], period = 20, mult = 2): LinePoint<T>[] {
+  const b = bollinger(candles, period, mult)
+  const offset = candles.length - b.basis.length
+  return b.basis.map((p, i) => {
+    const width = b.upper[i].value - b.lower[i].value
+    return { time: p.time, value: width === 0 ? 0.5 : (candles[i + offset].close - b.lower[i].value) / width }
+  })
+}
+
+/** 볼린저 밴드 폭(%): (상단 − 하단) ÷ 기준선 × 100. 변동성이 줄어드는 구간(스퀴즈)을 찾는 데 쓴다. */
+export function bollingerWidth<T>(candles: Candle<T>[], period = 20, mult = 2): LinePoint<T>[] {
+  const b = bollinger(candles, period, mult)
+  return b.basis.map((p, i) => ({
+    time: p.time,
+    value: p.value === 0 ? 0 : ((b.upper[i].value - b.lower[i].value) / p.value) * 100,
+  }))
+}

@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchCandles, fetchOlder, rateLimitedUntil } from '../lib/market'
+import { candleKey, peekCandles, pendingPrefetch, readCandles, rememberCandles } from '../lib/market/candleCache'
 import { RateLimitError, type Candle, type Interval } from '../lib/market/types'
 import { INTERVAL_SECONDS } from '../lib/intervals'
 
 export interface UseKlinesResult {
   candles: Candle[]
+  /**
+   * 지금 보이는 봉이 캐시에서 꺼낸 것뿐이고 아직 거래소에서 새로 받지 못했다. 차트는 바로 그리되,
+   * "지금 봉"이 맞아야 하는 일(리플레이 스냅샷 등)은 새로 받을 때까지 기다린다.
+   */
+  stale: boolean
   loading: boolean
   error: Error | null
   /** 수동 재조회(갭 메우기 등). */
@@ -23,6 +29,8 @@ export interface UseKlinesResult {
 
 const MAX_ATTEMPTS = 4
 const BASE_DELAY_MS = 700
+/** 캐시에서 꺼낸 봉만 보이는 채로 새로 받기에 실패했을 때 다시 두드리는 간격. */
+const STALE_RETRY_MS = 8000
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -52,16 +60,46 @@ function mergeLatest(prev: Candle[], fresh: Candle[], step: number): Candle[] {
   return [...older, ...fresh]
 }
 
+/** 늘 같은 빈 목록 — 비어 있는 동안 차트·지표가 새 배열로 착각해 다시 계산하지 않게 한다. */
+const EMPTY: Candle[] = []
+
+/**
+ * 봉 목록과 그 봉의 (종목, 주기)를 한 덩어리로 든다. 따로 들면 종목을 바꾼 직후 옛 종목의 봉이 새 종목 이름으로
+ * 차트·캐시에 넘어갈 틈이 생긴다.
+ */
+interface Series {
+  key: string
+  candles: Candle[]
+  stale: boolean
+  /** 이 봉들이 거래소 값과 맞던 시각(ms) — 캐시에 함께 적는다. */
+  at: number
+}
+
+/** 종목·주기를 막 열었을 때: 캐시에 있으면 그 봉으로 바로 시작한다. */
+function openSeries(symbol: string, interval: Interval): Series {
+  const cached = peekCandles(symbol, interval)
+  return { key: candleKey(symbol, interval), candles: cached ?? EMPTY, stale: cached !== null, at: 0 }
+}
+
 /**
  * 차트 한 칸의 봉 목록 — 최신 limit 개를 받고, 왼쪽 끝에 닿으면 과거를 한 묶음씩 앞에 붙인다.
- * 시장(바이낸스·업비트·야후)은 lib/market 이 가른다.
+ * 시장(바이낸스·업비트·야후)은 lib/market 이 가른다. 전에 받아 둔 봉(lib/market/candleCache)이 있으면 먼저 보이고
+ * 뒤에서 새로 받아 잇는다.
  */
 export function useKlines(
   symbol: string,
   interval: Interval,
   limit = 1000,
 ): UseKlinesResult {
-  const [candles, setCandles] = useState<Candle[]>([])
+  const key = candleKey(symbol, interval)
+  const [series, setSeries] = useState<Series>(() => openSeries(symbol, interval))
+  // 종목·주기가 바뀐 그 렌더에서 바로 갈아끼운다 — 이펙트를 기다리면 한 번은 옛 봉이 새 종목 차트로 넘어간다.
+  let current = series
+  if (series.key !== key) {
+    current = openSeries(symbol, interval)
+    setSeries(current)
+  }
+  const candles = current.candles
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<Error | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -69,27 +107,34 @@ export function useKlines(
   const reloadRef = useRef<(() => void) | null>(null)
   // 상태가 아니라 ref 로 가진다 — 스크롤 중 연달아 불려도 중복 요청을 막아야 한다.
   const busyRef = useRef(false)
-  const seriesKeyRef = useRef(`${symbol}|${interval}`)
-  seriesKeyRef.current = `${symbol}|${interval}`
+  const seriesKeyRef = useRef(key)
+  seriesKeyRef.current = key
   const olderControllerRef = useRef<AbortController | null>(null)
-  // 429/418 쿨다운이 끝나면 한 번만 자동 재시도할 타이머.
+  // 자동 재시도 타이머 — 429/418 쿨다운이 끝날 때 한 번, 또는 캐시만 보이는 채 실패했을 때 STALE_RETRY_MS 뒤.
   const rateTimerRef = useRef<number | undefined>(undefined)
   const candlesRef = useRef<Candle[]>([])
   candlesRef.current = candles
+  const staleRef = useRef(current.stale)
+  staleRef.current = current.stale
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true)
       setError(null)
-      const key = `${symbol}|${interval}`
+      const key = candleKey(symbol, interval)
 
       // 모바일에선 화면 전환·신호 끊김으로 한 번씩 실패한다. 몇 번 더 두드려본다.
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         try {
-          const data = await fetchCandles(symbol, interval, limit, signal)
+          // 마우스를 올렸을 때 미리 받기 시작한 요청이 있으면 그 결과를 쓴다(같은 봉을 두 번 받지 않는다).
+          const prefetched = attempt === 1 ? await pendingPrefetch(symbol, interval) : null
+          const data = prefetched ?? (await fetchCandles(symbol, interval, limit, signal))
           // 받는 사이 종목·주기가 바뀌었으면 버린다(다른 차트 캔들이 섞이지 않게).
           if (signal?.aborted || seriesKeyRef.current !== key) return
-          setCandles((prev) => mergeLatest(prev, data, INTERVAL_SECONDS[interval]))
+          const at = Date.now()
+          setSeries((prev) =>
+            prev.key === key ? { key, candles: mergeLatest(prev.candles, data, INTERVAL_SECONDS[interval]), stale: false, at } : prev,
+          )
           setError(null)
           setLoading(false)
           return
@@ -110,6 +155,14 @@ export function useKlines(
           if (attempt === MAX_ATTEMPTS) {
             setError(err instanceof Error ? err : new Error(String(err)))
             setLoading(false)
+            // 캐시에서 꺼낸 봉만 보이는 중이면 조금 뒤 다시 받는다. 빈 차트와 달리 '다시 시도' 버튼이 없어, 그만두면
+            // 최근 봉이 빠진 차트가 그대로 남는다. 화면이 가려져 있으면 돌아올 때(visibilitychange) 받는다.
+            if (staleRef.current && seriesKeyRef.current === key && document.visibilityState === 'visible') {
+              window.clearTimeout(rateTimerRef.current)
+              rateTimerRef.current = window.setTimeout(() => {
+                if (!signal?.aborted) void load(signal)
+              }, STALE_RETRY_MS)
+            }
             return
           }
           try {
@@ -129,10 +182,17 @@ export function useKlines(
     olderControllerRef.current = null
     busyRef.current = false
     setLoadingOlder(false)
-    setCandles([])
     setExhausted(false)
     void load(controller.signal)
     reloadRef.current = () => void load(controller.signal)
+    // 메모리에 없던 묶음은 디스크(앱을 닫기 전에 본 것)에서 찾는다. 거래소 응답이 먼저 왔으면 그쪽이 맞다.
+    if (candlesRef.current.length === 0) {
+      const key = candleKey(symbol, interval)
+      void readCandles(symbol, interval).then((cached) => {
+        if (!cached || controller.signal.aborted) return
+        setSeries((prev) => (prev.key === key && prev.candles.length === 0 ? { key, candles: cached, stale: true, at: 0 } : prev))
+      })
+    }
     return () => {
       controller.abort()
       olderControllerRef.current?.abort()
@@ -140,7 +200,13 @@ export function useKlines(
       reloadRef.current = null
       window.clearTimeout(rateTimerRef.current)
     }
-  }, [load])
+  }, [load, symbol, interval])
+
+  // 거래소 값과 맞는 봉(막 받았거나 실시간으로 이어 온 것)만 캐시에 적는다. 캐시에서 꺼내기만 한 봉은 다시 적지 않는다 —
+  // 적으면 "맞던 시각"이 지금으로 바뀌어 덜 찬 마지막 봉이 끝난 봉 행세를 한다.
+  useEffect(() => {
+    if (!series.stale && series.at > 0) rememberCandles(series.key, series.candles, series.at)
+  }, [series])
 
   // 화면으로 돌아오거나 망이 살아나면 스스로 복구한다 — 사용자가 누르게 두지 않는다.
   useEffect(() => {
@@ -163,7 +229,7 @@ export function useKlines(
 
     // 받아오는 사이에 종목·주기가 바뀔 수 있다. 그때 온 것을 그대로 앞에 붙이면
     // 다른 주기의 캔들이 섞여 시간 순서가 깨진다.
-    const token = `${symbol}|${interval}`
+    const token = candleKey(symbol, interval)
     const controller = new AbortController()
     olderControllerRef.current = controller
     busyRef.current = true
@@ -176,7 +242,9 @@ export function useKlines(
       if (!current || current.time !== oldest.time) return
 
       const fresh = page.candles.filter((c) => c.time < oldest.time)
-      if (fresh.length > 0) setCandles((prev) => [...fresh, ...prev])
+      if (fresh.length > 0) {
+        setSeries((prev) => (prev.key === token ? { ...prev, candles: [...fresh, ...prev.candles] } : prev))
+      }
       // 더 받을 과거가 없거나(상장 첫 봉·공급자 보관 한도) 아무것도 오지 않으면 그만 부른다.
       if (page.done || fresh.length === 0) setExhausted(true)
     } catch {
@@ -202,15 +270,18 @@ export function useKlines(
         if (rateLimitedUntil(symbol) <= Date.now()) reloadRef.current?.()
         return
       }
-      setCandles((prev) => {
-        const tail = prev[prev.length - 1]
+      const key = candleKey(symbol, interval)
+      setSeries((prev) => {
+        if (prev.key !== key) return prev
+        const tail = prev.candles[prev.candles.length - 1]
         if (!tail || candle.time < tail.time) return prev
-        if (candle.time === tail.time) return [...prev.slice(0, -1), candle]
-        return [...prev, candle]
+        const next = candle.time === tail.time ? [...prev.candles.slice(0, -1), candle] : [...prev.candles, candle]
+        // 캐시에서 꺼낸 봉에 이어 붙인 것이면 아직 거래소 값으로 확인되지 않았다 — at 을 건드리지 않는다.
+        return { ...prev, candles: next, at: prev.stale ? prev.at : Date.now() }
       })
     },
     [symbol, interval],
   )
 
-  return { candles, loading, error, reload, loadOlder, loadingOlder, exhausted, commit }
+  return { candles, stale: current.stale, loading, error, reload, loadOlder, loadingOlder, exhausted, commit }
 }

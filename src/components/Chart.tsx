@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   CrosshairMode,
   HistogramSeries,
@@ -12,6 +12,7 @@ import {
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
+  type ISeriesPrimitive,
   type ITextWatermarkPluginApi,
   type Logical,
   type LogicalRange,
@@ -48,7 +49,8 @@ import { makeTickFormatter, makeTimeFormatter, formatCountdown, formatPrice, pri
 import { BandFillPrimitive } from '../chart/bandFill'
 import { ColumnHighlightPrimitive } from '../chart/columnHighlight'
 import { VisibleRangeProfilePrimitive } from '../chart/volumeProfile'
-import type { ComputedIndicator } from '../chart/compute'
+import type { ComputedIndicator, LevelLine } from '../chart/compute'
+import { applyPlotData, type AppliedLine, type IndicatorSeries } from '../chart/plotData'
 import { publishCrosshair, subscribeCrosshair } from '../chart/crosshairSync'
 import { tip } from '../lib/tooltip'
 
@@ -100,6 +102,8 @@ export interface ChartProps {
   onReachStart?: () => void
   /** 거래소에 더 이상 과거가 없음 — 도달 못 하는 목표 구간을 무한정 좇지 않게 한다. */
   exhausted?: boolean
+  /** 지금 봉이 캐시에서 꺼낸 것뿐이다(곧 새로 받은 봉으로 이어진다) — 기간 버튼이 요청한 구간을 그때 다시 맞춘다. */
+  stale?: boolean
   /** 크로스헤어가 가리키는 봉 시각(없으면 null). */
   onHoverTime?: (time: number | null) => void
   /** 오실레이터 패널 위치 + 가격축 너비. */
@@ -209,6 +213,28 @@ function coverCountdown(el: HTMLElement | null, y: number | null): void {
   el.classList.toggle('is-covered', covered)
 }
 
+/** 지표 한 개에 그어 둔 기준선과 그 모양(값·색·선 모양)·붙인 시리즈 — 같으면 다시 긋지 않는다. */
+interface AppliedLevels {
+  signature: string
+  series: IndicatorSeries
+  lines: IPriceLine[]
+}
+
+function levelSignature(levels: LevelLine[]): string {
+  return levels.map((l) => `${l.price}:${l.color}:${l.lineStyle ?? ''}`).join('|')
+}
+
+/** 시리즈에 붙어, 차트가 그릴 때마다(틱·스크롤·확대·눈금 끌기·크기 변화) 콜백을 부르는 얇은 프리미티브. */
+class PaintSyncPrimitive implements ISeriesPrimitive<Time> {
+  private readonly onPaint: () => void
+  constructor(onPaint: () => void) {
+    this.onPaint = onPaint
+  }
+  updateAllViews(): void {
+    this.onPaint()
+  }
+}
+
 const SCALE_MODE_MAP: Record<ScaleMode, PriceScaleMode> = {
   normal: PriceScaleMode.Normal,
   log: PriceScaleMode.Logarithmic,
@@ -216,7 +242,7 @@ const SCALE_MODE_MAP: Record<ScaleMode, PriceScaleMode> = {
   indexed: PriceScaleMode.IndexedTo100,
 }
 
-export function Chart({
+export const Chart = memo(function Chart({
   symbol,
   interval,
   candles,
@@ -246,6 +272,7 @@ export function Chart({
   onToolDone,
   onReachStart,
   exhausted,
+  stale,
   onHoverTime,
   onPanes,
   replayPick,
@@ -282,13 +309,16 @@ export function Chart({
   candlesRef.current = candles
   const exhaustedRef = useRef(exhausted)
   exhaustedRef.current = exhausted
+  const staleRef = useRef(stale)
+  staleRef.current = stale
   const fittedRef = useRef(false)
   const firstTimeRef = useRef<number | null>(null)
   const prevDataRef = useRef<Candle[]>([])
   const lastSeriesRef = useRef<MainSeries | null>(null)
 
-  const indicatorSeriesRef = useRef(new Map<string, ISeriesApi<'Line'> | ISeriesApi<'Histogram'>>())
-  const indicatorLevelsRef = useRef(new Map<string, IPriceLine[]>())
+  const indicatorSeriesRef = useRef(new Map<string, IndicatorSeries>())
+  const indicatorLevelsRef = useRef(new Map<string, AppliedLevels>())
+  const appliedLinesRef = useRef(new Map<string, AppliedLine>())
   const bandPrimsRef = useRef(new Map<string, BandFillPrimitive>())
   const highlightPrimsRef = useRef(new Map<string, ColumnHighlightPrimitive>())
   const compositionRef = useRef<string>('')
@@ -309,6 +339,7 @@ export function Chart({
     chartRef.current = chart
     const indicatorSeries = indicatorSeriesRef.current
     const indicatorLevels = indicatorLevelsRef.current
+    const appliedLines = appliedLinesRef.current
     const compareSeries = compareSeriesRef.current
     const alertLines = alertLinesRef.current
     return () => {
@@ -320,6 +351,7 @@ export function Chart({
       setMainSeries(null)
       indicatorSeries.clear()
       indicatorLevels.clear()
+      appliedLines.clear()
       compareSeries.clear()
       alertLines.clear()
       markersRef.current = null
@@ -366,6 +398,9 @@ export function Chart({
     // 목표에 닿았거나, 시도를 다 썼거나, 거래소에 더 이상 과거가 없으면(도달 불가) 목표를 버린다.
     // 버리지 않으면 이후 setData(차트 종류 변경·갭 재조회)마다 화면이 가장 오래된 봉으로 튄다.
     if (first.time <= pending.from || pending.attempts >= pending.limit || exhaustedRef.current) {
+      // 캐시에서 꺼낸 봉만 있는 동안은 목표를 쥐고 있는다 — 끝이 '지금'인 기간(1일·1개월…)은 최근 봉이 아직 없어
+      // 구간이 덜 맞는다. 새로 받은 봉이 오면 이 함수가 다시 불려 그 봉으로 맞추고 버린다.
+      if (staleRef.current) return
       pendingRangeRef.current = null
       // 가장 오래된 구간을 목표 날짜로 잘못 읽지 않게 알린다.
       if (pending.target !== null && first.time > pending.target) {
@@ -382,6 +417,13 @@ export function Chart({
     const chart = chartRef.current
     if (!chart) return
     const series = createMainSeries(chart, chartType, colors)
+    // 차트 종류·색을 바꿔 다시 만든 시리즈는 지표 선들 위에 쌓인다. 그대로 두면 캔들이 이평선을 덮고, 가격 축 글자 형식도
+    // 맨 아래 시리즈(이제는 지표 선)를 따라 천 단위 쉼표·자릿수가 사라진다 — 처음 그릴 때처럼 맨 아래에 둔다.
+    try {
+      series.setSeriesOrder(0)
+    } catch {
+      /* 순서를 못 바꿔도 차트는 그려진다 */
+    }
     seriesTypeRef.current.set(series, chartType)
     // 이 시리즈에 붙던 알림선·핀 마커는 옛 시리즈와 함께 사라졌으니 참조를 비운다.
     alertLinesRef.current.clear()
@@ -489,6 +531,12 @@ export function Chart({
     if (exhausted) applyPendingRange()
   }, [exhausted, applyPendingRange])
 
+  // 캐시에서 꺼낸 봉이 새로 받은 봉으로 바뀌면 쥐고 있던 목표 구간을 그 봉으로 맞추고 놓는다. 새 봉이 틱처럼 들어오면
+  // (캐시가 방금 것이라 마지막 봉만 바뀜) 위 3) 이 구간을 다시 맞추지 않으므로 여기서 한다.
+  useEffect(() => {
+    if (!stale) applyPendingRange()
+  }, [stale, applyPendingRange])
+
   // ── 4) 스케일 모드 + 자동 스케일. ────────────────────────────────────
   // 새로 만든 차트·새 메인 시리즈에는 아직 가격 구간이 없다. 이때 수동 스케일(auto 꺼짐)을 그대로
   // 넘기면 캔들이 화면 밖에 남아 빈 차트가 된다(차트를 위아래로 끌면 auto 가 꺼지고, 그 상태가
@@ -581,6 +629,7 @@ export function Chart({
     if (!chart || !mainSeries) return
     const store = indicatorSeriesRef.current
     const levels = indicatorLevelsRef.current
+    const applied = appliedLinesRef.current
 
     const oscillators = indicators.filter((c) => !c.overlay && !c.isVolume)
     const composition = indicators
@@ -593,6 +642,7 @@ export function Chart({
       store.clear()
       // 시리즈를 지우면 그 위 price line·프리미티브도 함께 사라지므로 맵만 비운다.
       levels.clear()
+      applied.clear()
       bandPrimsRef.current.clear()
       highlightPrimsRef.current.clear()
       compositionRef.current = composition
@@ -605,7 +655,7 @@ export function Chart({
 
     for (const comp of indicators) {
       const pane = paneOf(comp)
-      let firstSeries: ISeriesApi<'Line'> | ISeriesApi<'Histogram'> | null = null
+      let firstSeries: IndicatorSeries | null = null
       for (const line of comp.lines) {
         // 범례·알림 전용 값은 그리지 않는다.
         if (line.hidden) continue
@@ -643,32 +693,40 @@ export function Chart({
             )
           }
           store.set(key, series)
-        } else if (line.type === 'line') {
-          series.applyOptions({ color: line.color, lineWidth: line.lineWidth ?? 1 } as never)
+        }
+        const prev = applied.get(key)
+        const lineWidth = line.lineWidth ?? 1
+        // 색·굵기는 바뀌었을 때만 넣는다(지표는 1초마다 다시 계산돼 이 자리를 지난다).
+        if (prev && line.type === 'line' && (prev.color !== line.color || prev.lineWidth !== lineWidth)) {
+          series.applyOptions({ color: line.color, lineWidth } as never)
         }
         if (!firstSeries) firstSeries = series
 
-        if (line.type === 'histogram') {
-          series.setData(
-            line.points.map((p, i) => ({
-              time: asTime(p.time),
-              value: p.value,
-              color: line.colors ? line.colors[i] : line.color,
-            })) as never,
-          )
-        } else {
-          series.setData(line.points.map((p) => ({ time: asTime(p.time), value: p.value })) as never)
-        }
+        // 봉별 색이 없는 막대는 선 색으로 칠한다 — 그 색이 바뀌면 점 값이 같아도 통째로 다시 넣는다.
+        const recolored = prev !== undefined && line.type === 'histogram' && !line.colors && prev.color !== line.color
+        applyPlotData(series, line, recolored ? undefined : prev)
+        applied.set(key, { points: line.points, colors: line.colors, color: line.color, lineWidth })
       }
 
-      // 기준선(과매수/과매도 등) — 매번 지웠다 다시 그린다.
+      // 기준선(과매수/과매도 등) — 값·색이 바뀌었거나 붙일 시리즈가 바뀌었을 때만 다시 긋는다.
       const prevLevels = levels.get(comp.instanceId)
-      if (prevLevels && firstSeries) for (const l of prevLevels) firstSeries.removePriceLine(l)
-      if (firstSeries && comp.levels.length > 0) {
-        levels.set(
-          comp.instanceId,
-          comp.levels.map((lv) =>
-            firstSeries.createPriceLine({
+      const signature = levelSignature(comp.levels)
+      if (prevLevels && (!firstSeries || prevLevels.series !== firstSeries || prevLevels.signature !== signature)) {
+        // 붙였던 시리즈가 이미 지워졌으면 선도 함께 사라졌다 — 지우려다 나는 오류는 무시한다.
+        try {
+          for (const l of prevLevels.lines) prevLevels.series.removePriceLine(l)
+        } catch {
+          /* 시리즈가 먼저 사라졌다 */
+        }
+        levels.delete(comp.instanceId)
+      }
+      if (firstSeries && comp.levels.length > 0 && !levels.has(comp.instanceId)) {
+        const target = firstSeries
+        levels.set(comp.instanceId, {
+          signature,
+          series: target,
+          lines: comp.levels.map((lv) =>
+            target.createPriceLine({
               price: lv.price,
               color: lv.color,
               lineWidth: 1,
@@ -676,7 +734,7 @@ export function Chart({
               axisLabelVisible: false,
             }),
           ),
-        )
+        })
       }
 
       // 밴드 채우기(예: RSI 70/30) — 첫 시리즈에 프리미티브로 붙인다.
@@ -719,6 +777,7 @@ export function Chart({
       if (!wanted.has(key)) {
         chart.removeSeries(series)
         store.delete(key)
+        applied.delete(key)
       }
     }
   }, [indicators, mainSeries])
@@ -920,6 +979,20 @@ export function Chart({
     hidden[which] = show ? null : chart.options().crosshair[which].color
     chart.applyOptions({ crosshair: which === 'horzLine' ? { horzLine: line } : { vertLine: line } })
   }, [])
+
+  // 십자선 색·라벨 바탕을 테마 팔레트에 맞춘다(옅은 회색 점선 + 어두운 라벨). 다른 칸이 맞춰 주느라 숨겨 둔 선은
+  // 색을 건드리지 않고, 다시 보일 때 돌아올 색만 바꿔 둔다.
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    const hidden = hiddenLinesRef.current
+    const line = (which: 'horzLine' | 'vertLine') => {
+      if (hidden[which] === null) return { color: palette.crosshair, labelBackgroundColor: palette.crosshairLabel }
+      hidden[which] = palette.crosshair
+      return { labelBackgroundColor: palette.crosshairLabel }
+    }
+    chart.applyOptions({ crosshair: { horzLine: line('horzLine'), vertLine: line('vertLine') } })
+  }, [palette])
 
   // 자석 십자선(차트 설정). 다른 칸이 맞춰 주는 동안은 일반으로 둔다 — 자석이면 받은 가격을 이 칸 봉에 다시 붙여
   // 같은 종목 칸끼리도 가로선 가격이 달라진다. 커서가 이 칸에 오면 설정대로 되돌린다.
@@ -1152,49 +1225,88 @@ export function Chart({
   }, [])
 
   // ── 13) 현재가 + 마감 카운트다운 배지. ───────────────────────────────
+  // 자리·가격·색은 차트가 그릴 때마다(프리미티브 — 틱·스크롤·확대·눈금 끌기) 맞추고, 남은 시간은 1초마다 고친다.
+  // 1초 타이머로만 옮기면 가격이 움직이거나 눈금을 끄는 동안 배지가 한 박자 늦게 따라온다.
   useEffect(() => {
-    const tick = () => {
-      const el = countdownRef.current
-      const chart = chartRef.current
-      const series = mainSeries
+    const el = countdownRef.current
+    const chart = chartRef.current
+    const series = mainSeries
+    if (!el || !chart || !series) return
+    if (!priceAxisVisible || (!settings.showLastPriceLabel && !settings.showCountdown)) {
+      el.style.display = 'none'
+      return
+    }
+    const priceRow = settings.showLastPriceLabel ? document.createElement('div') : null
+    const countdownRow = settings.showCountdown ? document.createElement('div') : null
+    if (countdownRow) countdownRow.className = 'cd'
+    el.replaceChildren(...[priceRow, countdownRow].filter((row) => row !== null))
+
+    // 화면에 넣어 둔 값 — 같으면 DOM 을 건드리지 않는다(그릴 때마다 불린다).
+    const shown = { visible: false, top: NaN, width: -1, color: '', price: NaN, countdown: '' }
+    const place = () => {
       const last = candlesRef.current[candlesRef.current.length - 1]
-      if (!el || !chart || !series || !last) return
-      if (!priceAxisVisible || (!settings.showLastPriceLabel && !settings.showCountdown)) {
-        el.style.display = 'none'
+      const y = last ? series.priceToCoordinate(last.close) : null
+      if (!last || y === null) {
+        if (shown.visible) {
+          shown.visible = false
+          el.style.display = 'none'
+        }
         return
       }
+      if (!shown.visible) {
+        shown.visible = true
+        el.style.display = 'block'
+      }
+      const top = Math.round(y) - 10
+      if (top !== shown.top) {
+        shown.top = top
+        el.style.top = `${top}px`
+      }
+      const width = rightAxisWidth(chart)
+      if (width !== shown.width) {
+        shown.width = width
+        el.style.width = `${width}px`
+      }
+      const color = last.close >= last.open ? settings.upColor : settings.downColor
+      if (color !== shown.color) {
+        shown.color = color
+        el.style.background = color
+      }
+      if (priceRow && last.close !== shown.price) {
+        shown.price = last.close
+        priceRow.textContent = series.priceFormatter().format(last.close)
+      }
+      // 십자선 가격 라벨이 배지 자리에 있으면 계속 숨겨 둔다(가격이 움직여 배지가 라벨로 올 때도).
+      coverCountdown(el, crossYRef.current)
+    }
+    const tick = () => {
+      place()
+      const last = candlesRef.current[candlesRef.current.length - 1]
+      if (!countdownRow || !last) return
       // 마감 시각은 barCloseTime 이 준다(월봉은 UTC 다음 달 1일). 마감이 지났는데 새 봉이
       // 아직 안 온 짧은 구간엔 다음 주기까지 감아 표시한다.
       const span = INTERVAL_SECONDS[interval]
       let remain = barCloseTime(last.time, interval) - Math.floor(Date.now() / 1000)
       if (remain < 0) remain = ((remain % span) + span) % span
-      const y = series.priceToCoordinate(last.close)
-      if (y === null) {
-        el.style.display = 'none'
-        return
+      const text = formatCountdown(remain)
+      if (text !== shown.countdown) {
+        shown.countdown = text
+        countdownRow.textContent = text
       }
-      el.style.display = 'block'
-      el.style.top = `${Math.round(y) - 10}px`
-      el.style.width = `${rightAxisWidth(chart)}px`
-      el.style.background = last.close >= last.open ? settings.upColor : settings.downColor
-      el.textContent = ''
-      if (settings.showLastPriceLabel) {
-        const priceRow = document.createElement('div')
-        priceRow.textContent = series.priceFormatter().format(last.close)
-        el.append(priceRow)
-      }
-      if (settings.showCountdown) {
-        const cdRow = document.createElement('div')
-        cdRow.className = 'cd'
-        cdRow.textContent = formatCountdown(remain)
-        el.append(cdRow)
-      }
-      // 십자선 가격 라벨이 배지 자리에 있으면 계속 숨겨 둔다(가격이 움직여 배지가 라벨로 올 때도).
-      coverCountdown(el, crossYRef.current)
     }
+
+    const sync = new PaintSyncPrimitive(place)
+    series.attachPrimitive(sync)
     tick()
     const timer = window.setInterval(tick, 1000)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      try {
+        series.detachPrimitive(sync)
+      } catch {
+        /* 차트 종류를 바꿔 시리즈가 먼저 사라졌으면 함께 떨어졌다 */
+      }
+    }
   }, [interval, mainSeries, settings.showCountdown, settings.showLastPriceLabel, settings.upColor, settings.downColor, priceAxisVisible])
 
   // ── 14) 오실레이터 패널 위치 + 자동스케일 상태 보고, 패널 크기 저장. ──
@@ -1465,7 +1577,7 @@ export function Chart({
       )}
     </div>
   )
-}
+})
 
 /** 차트 기본 옵션 — 오버레이가 크로스헤어/스크롤을 소유하므로 여기선 켜두기만 한다. */
 function createChartWithDefaults(container: HTMLElement): IChartApi {
@@ -1482,7 +1594,8 @@ function createChartWithDefaults(container: HTMLElement): IChartApi {
     timeScale: { timeVisible: true, secondsVisible: false, minBarSpacing: 0.1 },
     crosshair: { mode: CrosshairMode.Normal },
     handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true },
-    kineticScroll: { mouse: false, touch: true },
+    // 끌다가 놓으면 미끄러지듯 조금 더 흐른다(트레이딩뷰와 같다) — 마우스·손가락 모두.
+    kineticScroll: { mouse: true, touch: true },
     autoSize: true,
   })
 }

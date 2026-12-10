@@ -77,10 +77,40 @@ export function historyFor(i: IndicatorInstance): number {
     case 'wma':
     case 'vwma':
     case 'bb':
+    case 'bbPercent':
+    case 'bbWidth':
+    case 'donchian':
+    case 'cmf':
     case 'williamsR':
     case 'cci':
     case 'mfi':
       bars = exact(p.length)
+      break
+    // 이전 봉 하나를 더 본다(period 봉 전 종가, 창 길이 + 1).
+    case 'momentum':
+    case 'roc':
+    case 'aroon':
+      bars = exact(p.length + 1)
+      break
+    case 'hma':
+      bars = exact(p.length + Math.floor(Math.sqrt(p.length)))
+      break
+    case 'ao':
+      bars = exact(34)
+      break
+    case 'envelope':
+      bars = p.exponential ? emaBars(p.length) : exact(p.length)
+      break
+    case 'keltner':
+      bars = Math.max(p.exponential ? emaBars(p.length) : exact(p.length), 20 * p.atrLength)
+      break
+    // 지수 평활을 여러 번 거듭한다 — 단계마다 EMA 한 번 몫.
+    case 'dema':
+      bars = 2 * emaBars(p.length)
+      break
+    case 'tema':
+    case 'trix':
+      bars = 3 * emaBars(p.length) + 1
       break
     case 'volume':
       bars = exact(p.window)
@@ -104,6 +134,7 @@ export function historyFor(i: IndicatorInstance): number {
       break
     case 'rsi':
     case 'atr':
+    case 'smma':
       bars = 20 * p.length
       break
     case 'adx':
@@ -121,6 +152,7 @@ export function historyFor(i: IndicatorInstance): number {
     case 'vwap':
     case 'obv':
     case 'psar':
+    case 'supertrend':
     case 'vpvr':
       bars = HISTORY
       break

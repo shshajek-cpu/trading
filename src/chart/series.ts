@@ -8,6 +8,7 @@ import {
   BaselineSeries,
   CandlestickSeries,
   HistogramSeries,
+  LastPriceAnimationMode,
   LineSeries,
   LineType,
   type IChartApi,
@@ -67,6 +68,8 @@ export function heikinAshi(candles: Candle[]): Candle[] {
 export function createMainSeries(chart: IChartApi, type: ChartType, colors: MainSeriesColors): MainSeries {
   const { up, down, palette } = colors
   const common = { priceLineVisible: false, lastValueVisible: false } as const
+  // 선·영역 차트는 값이 바뀔 때마다 마지막 점이 잠깐 번진다(트레이딩뷰의 맥박 점). 값이 멈추면 애니메이션도 멈춘다.
+  const pulse = { lastPriceAnimation: LastPriceAnimationMode.OnDataUpdate } as const
 
   switch (type) {
     case 'bars':
@@ -88,14 +91,15 @@ export function createMainSeries(chart: IChartApi, type: ChartType, colors: Main
     case 'volumeCandles':
       return chart.addCustomSeries(new VolumeCandleSeries(), { ...common, upColor: up, downColor: down })
     case 'line':
-      return chart.addSeries(LineSeries, { ...common, color: palette.accent, lineWidth: 2 })
+      return chart.addSeries(LineSeries, { ...common, ...pulse, color: palette.accent, lineWidth: 2 })
     case 'lineMarkers':
-      return chart.addSeries(LineSeries, { ...common, color: palette.accent, lineWidth: 2, pointMarkersVisible: true })
+      return chart.addSeries(LineSeries, { ...common, ...pulse, color: palette.accent, lineWidth: 2, pointMarkersVisible: true })
     case 'stepLine':
-      return chart.addSeries(LineSeries, { ...common, color: palette.accent, lineWidth: 2, lineType: LineType.WithSteps })
+      return chart.addSeries(LineSeries, { ...common, ...pulse, color: palette.accent, lineWidth: 2, lineType: LineType.WithSteps })
     case 'area':
       return chart.addSeries(AreaSeries, {
         ...common,
+        ...pulse,
         lineColor: palette.accent,
         topColor: `${palette.accent}55`,
         bottomColor: `${palette.accent}05`,
@@ -111,6 +115,7 @@ export function createMainSeries(chart: IChartApi, type: ChartType, colors: Main
     case 'baseline':
       return chart.addSeries(BaselineSeries, {
         ...common,
+        ...pulse,
         topLineColor: up,
         topFillColor1: `${up}44`,
         topFillColor2: `${up}05`,

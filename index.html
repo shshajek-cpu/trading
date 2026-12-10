@@ -10,6 +10,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Trading" />
     <link rel="apple-touch-icon" href="/pwa-192.png" />
+    <!-- 첫 봉·시세 요청이 연결 맺기를 기다리지 않게 미리 붙여 둔다(바이낸스 선물 REST). 웹소켓·현물은 이름 풀이만 미리 한다. -->
+    <link rel="preconnect" href="https://fapi.binance.com" crossorigin />
+    <link rel="dns-prefetch" href="https://fstream.binance.com" />
+    <link rel="dns-prefetch" href="https://api.binance.com" />
     <title>Trading</title>
     <script>
       // 저장된 테마로 첫 화면부터 맞춘다: 화면 색(data-theme), 폰 상태 표시줄 색(theme-color),

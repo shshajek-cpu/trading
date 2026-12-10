@@ -15,6 +15,7 @@ import { Popover } from './ui/Popover'
 import { Icon, LayoutIcon } from './Icon'
 import { tip } from '../lib/tooltip'
 import type { ShortcutId } from '../lib/shortcuts'
+import { prefetchIntervalOnHover } from '../lib/market/candleCache'
 import { useLiveStore, type LiveStore } from '../lib/liveStore'
 import { syncStatusText, type SyncState } from '../hooks/useSync'
 
@@ -155,6 +156,7 @@ export function TopToolbar(props: TopToolbarProps) {
               onClick={() => {
                 if (!off) onIntervalChange(iv)
               }}
+              {...(off ? null : prefetchIntervalOnHover(iv))}
             >
               {INTERVAL_INFO[iv].short}
             </button>

@@ -19,7 +19,19 @@ TradingView 의 코드·CSS·아이콘·로고·자산은 절대 베끼지 않�
 - **치수**: 상단 툴바 38px · 좌측 도구 52px · 위젯 페이지 302px · 위젯 탭 45px · 하단 바 38px · 간격 `--tv-gap` 4px. 폰 앱은 `components/mobile/mobile.css`(탭 막대 56px · 차트 도구 줄 52px · 시트 둥근 모서리 16px).
 - 테마는 `<html data-theme="dark|light">` 로 전환한다. 다크가 기본. `App` 이 설정 변경 시 `document.documentElement.dataset.theme` 를 갱신한다.
 
-색을 하드코딩하지 않는다. 캔버스(lightweight-charts)만 `lib/theme.ts` 의 `CHART_PALETTES` 로 색을 받는다.
+색을 하드코딩하지 않는다. 캔버스(lightweight-charts)만 `lib/theme.ts` 의 `CHART_PALETTES` 로 색을 받는다(십자선 선·라벨 색 포함).
+
+### 모션 (styles/motion.css)
+
+움직임은 한 파일에 모은다. 시간·곡선은 `--tv-fast`(0.12s) · `--tv-ease-out` · `--tv-dur-enter`(0.14s, 메뉴) · `--tv-dur-surface`(0.16s, 대화상자).
+
+- **들어올 때만 움직인다.** 메뉴(`.tv-popover` — 붙은 쪽에서 4px, `Popover` 가 `data-side` 로 방향을 알린다) · 대화상자(8px + 0.985 배) · 서랍(왼쪽에서) · 토스트(오른쪽에서, 폰은 아래에서) · 툴팁·위젯 페이지·차트 위 버튼(투명도). 닫을 때는 바로 사라진다 — 다음 조작을 기다리게 하지 않는다.
+- **opacity·transform 만** 움직인다. 크기·위치를 움직이면 차트가 다시 그려진다.
+- 버튼(`.tv-tb-btn`·`.tv-btn`·`.tv-icon-btn` …)은 올릴 때는 즉시, 뗄 때만 0.12초로 빠지고, 누르면 0.96 배로 들어간다. 자주 훑는 목록 행(메뉴 항목·관심 목록)은 전환을 걸지 않는다.
+- 폰(`hover: none`)은 누른 표시가 따로 있다: 탭·타일·칩은 0.96 배 + 흐리게, 목록 행은 0.05초 늦게 배경(스크롤하려고 댄 손가락에 번쩍이지 않게).
+- 키보드로 여는 것(숫자 → 주기 상자)은 움직이지 않는다. 불러오는 중 가림막은 0.12초 뒤에 나타난다(금방 끝나는 로딩에 번쩍이지 않게).
+- `prefers-reduced-motion` 은 `index.css` 가 길이를 0 으로 만든다. 끝없이 도는 것은 `motion.css` 맨 아래에서 따로 멈춘다.
+- 블러·유리·빛 번짐은 여전히 쓰지 않는다.
 
 ---
 
@@ -46,6 +58,8 @@ CSS 그리드 한 판(`.tv-app`), 칸 사이는 `--tv-gap` 거터.
   - 점 수가 정해지지 않은 도구(경로·폴리라인)는 마지막 점을 다시 누르거나(두 번 클릭·두 번 탭) Enter·Esc 로 마친다 — 폰은 두 번 탭으로 끝낸다. 도구 칩 ✕ 는 그리던 것을 버린다.
   - 글을 적는 그림(텍스트·노트·말풍선·코멘트·표지판)은 `lib/drawings` 의 `TEXT_EDITORS`(한 줄/여러 줄, 편집기를 띄울 점)로 같은 인라인 편집기를 쓴다. 점이 하나면 누른 자리에서 열고, 말풍선은 두 점을 찍은 뒤 글 상자 자리에서 연다. 글을 적어 마쳐야 만들어진다.
 - **차트 그리드**(`ChartGrid`): 격자 = 줄(1~4) × 줄마다 칸 수(1~4), 모두 9칸까지(`layoutConfig.LayoutGrid` — `dir` 'rows' 는 가로 줄을 위에서 아래로, 'cols' 는 세로 줄을 왼쪽에서 오른쪽으로 쌓는다. 왼쪽 크게 + 2칸 = cols [1, 2]). 칸은 모두 한 부모 아래 절대 배치라 격자를 바꿔도 남는 칸의 차트를 다시 만들지 않는다. 줄 사이·칸 사이 경계 막대(4px, `role="separator"`)를 끌어 비율을 바꾸고(최소 80px), 더블클릭·Enter 는 그 경계 양옆을 균등, 방향키는 2%(Shift 10%). 레이아웃 메뉴(`menus/LayoutMenu`) = 칸 수별 모양 그림 프리셋(1 · 좌우/위아래 2 · 좌우/위아래 3 · 왼쪽 크게+2 · 위 크게+2 · 2×2 · 좌우 4 · 왼쪽 크게+3 · 3×2 · 2×3 · 4×2 · 3×3) · 직접 만들기(줄 방향, 줄 추가·빼기, 줄마다 칸 수, 바로 바뀌는 미리보기 → 적용) · 균등 분할 · 내 레이아웃(격자 + 칸 설정을 이름 붙여 저장·적용·이름 바꾸기·삭제(되돌리기 토스트), 동기화 키 `trading.savedLayouts.v1`) · 「모든 칸에 같이 적용」 = 심볼 · 차트 종류(`layoutConfig.syncSymbol`/`syncChartType`). 모양 아이콘은 `Icon.tsx` 의 `LayoutIcon` 이 격자에서 바로 그린다. `cells` 는 늘 9칸이고 앞에서부터 격자 칸 수만큼 보인다(줄였다 늘려도 숨은 칸 설정이 남는다). MTF 프리셋은 앞 칸들에 걸고 칸이 모자라면 격자를 늘린다. 옛 저장값(layout 1/2/4 + splitCol/splitRow)은 읽을 때 격자로 바꾼다. 동기화 합치기는 모양을 한 덩어리 문자열(`shape: "rows:2,2"`)로 두어 두 기기의 모양을 섞지 않고, 크기 비율이 모양과 안 맞으면 균등, 칸은 자리 번호별로 합친다. 활성 칸만 그리기·핀 입력을 받는다. 십자선은 늘 모든 분할 칸에 같이 보인다 — 커서가 있는 칸의 시각을 다른 칸은 그 시각을 품는 봉의 세로선으로, 같은 종목 칸은 커서 가격의 가로선·가격 라벨까지 보이고, 다른 종목 칸과 보조 지표 칸에 커서가 있을 때는 세로선만 보인다(`chart/crosshairSync` 모듈 구독으로 주고받아 React 상태를 거치지 않는다. PiP 창은 제외). 최대화해도 다른 칸은 `display:none` 으로 살려 둔다(다시 불러오지 않음). 리플레이는 시작한 칸(`replayCell`)에 붙어 있고 활성 칸이 바뀌어도 이어지며, 격자를 줄여 그 칸이 사라지면 끝난다.
+- **메인 시리즈 순서**: 차트 종류·색을 바꿔 메인 시리즈를 다시 만들면 `setSeriesOrder(0)` 으로 맨 아래에 둔다. 안 그러면 캔들이 지표 선을 덮고, 가격 축 글자 형식이 맨 아래 시리즈(지표 선)를 따라 천 단위 쉼표·자릿수를 잃는다.
+- **현재가 배지 자리**: 배지(캔버스 위 HTML)의 자리·가격·색은 메인 시리즈에 붙인 프리미티브(`PaintSyncPrimitive`)가 차트가 그릴 때마다 맞춘다 — 틱·스크롤·눈금 끌기에 바로 따라온다. 남은 시간 글자만 1초 타이머가 고친다.
 - **십자선 자석·현재가 배지**: 차트 설정의 십자선 「자석」은 `CrosshairMode.MagnetOHLC`(가격 칸 시리즈의 시고저종·선 값 중 커서에 가장 가까운 값에 붙음)이고, 다른 칸에 보내는 가격도 그 값이다(`magnetPrice`). 다른 칸이 맞춰 주는 동안만 일반 모드로 두어 받은 가격이 그 칸 봉에 다시 붙지 않게 한다. 현재가·카운트다운 배지(캔버스 위 HTML)는 십자선 가격 라벨과 겹치는 동안 숨긴다(`coverCountdown`) — 트레이딩뷰처럼 십자선 라벨이 위에 보인다.
 - **하단 바**(`BottomBar`): 기간 프리셋(1일→1m … 전체→1M, 클릭 시 활성 칸 간격 변경 후 `getChart(active).setVisibleRange`) · 시계(시간대 메뉴) · % / log / auto(활성 칸 스케일).
 - **거래 패널**(`TradingPanel`, `.tv-trade-cell`): 차트 그리드와 하단 바 사이, 거래소 아래 창처럼 펼친 채 시작한다. 위쪽 경계(`.tp-resize`)를 끌어 높이를 바꾸고(기기마다 `useUiPrefs.tradePanelHeight`), ˅ 로 접는다(머리 줄 32px 만 남음). 탭 = 포지션 · 포지션 기록 · 미체결 · 주문 내역 · 체결 내역 · 자금 내역, 오른쪽 260px 는 자산 칸(폰은 자산 탭).
@@ -114,6 +128,9 @@ CSS 그리드 한 판(`.tv-app`), 칸 사이는 `--tv-gap` 거터.
 - 손가락 표적은 모바일에서 최소 44px. 입력 글자는 16px 이상(iOS 확대 방지).
 - 기기별로 달라야 하는 값(즐겨찾기 간격·그리기 토글·단축키)은 `useUiPrefs`·`trading.shortcuts.v1`(동기화 제외)에, 공유값은 동기화 키에 둔다.
 - 아이콘 버튼에는 `title` 대신 `{...tip(이름, 설명, 단축키, 방향)}`(`lib/tooltip`)을 단다. `TooltipLayer` 가 마우스를 올렸을 때 이름·단축키·설명을 띄운다. 단축키는 `shortcutKeys.label(id)` 로 사용자가 바꾼 키를 쓴다. 왼쪽 툴바는 `'right'`, 오른쪽 위젯 탭은 `'left'`.
+- `Chart` 는 `memo` 다. `ChartCell` 이 넘기는 콜백은 `useCallback` 으로 고정한다 — 십자선을 옮겨 범례만 바뀔 때 차트·그리기 오버레이까지 다시 그리지 않게.
+- 지표 선의 값은 `chart/plotData` 의 `applyPlotData` 로 넣는다(직전에 넣은 값과 견줘 끝의 점만 `update`, 아니면 `setData`). 시리즈에 `setData` 를 직접 부르지 않는다 — 지표는 1초마다 다시 계산된다.
+- 봉을 받는 곳은 `useKlines` 하나고, 봉 목록은 늘 자기 (종목, 주기) 키와 한 덩어리로 든다. 캐시(`lib/market/candleCache`)에는 거래소에서 막 받았거나 실시간으로 이어 온 봉만 넣는다 — 캐시에서 꺼내기만 한 봉(`stale`)을 다시 넣지 않는다.
 - `App` 에는 시세 틱마다 바뀌는 상태를 두지 않는다 — `App` 이 다시 그리면 화면 전체가 다시 그려진다. 틱 값은 `lib/liveStore`(관심 목록 행, 활성 종목 현재가)나 모의거래 라이브 스토어(`usePaperLive`)에 두고, 쓰는 컴포넌트만 `useSyncExternalStore` 로 구독한다.
 - 닫힌 채 시작하는 위젯 페이지·대화상자는 `React.lazy` 로 나눠 열 때 불러온다(닫혀 있는 동안 상태를 들고 있어야 하는 것은 제외).
 - 알림 판정 규칙(`lib/alertRules` — 가격 알림 모양·조건, 선·도형 기하, 한 번만/매번·히스테리시스·재알림 대기·만료)은 앱(`usePriceAlerts`·`useDrawings`)과 워커(`worker/alertJudge.ts`)가 같은 코드로 쓴다. 새 조건은 여기에만 더하고 앱·워커가 따라오게 한다. 「매번」 알림의 판정 상태는 앱은 기기별(`trading.alertRepeat.v1`, 동기화 제외)·메모리, 서버는 `w:<code>.ruleMarks` 에 따로 두고 서로 확인하지 않는다(한 번만 알림만 firedIds·acks 로 맞춘다). 앱 안 알림은 `App.announce` 한 곳에서 시스템 알림·토스트·소리(`lib/alertSound`)·기록(`lib/alertLog`)을 낸다.
@@ -127,7 +144,8 @@ CSS 그리드 한 판(`.tv-app`), 칸 사이는 `--tv-gap` 거터.
 ```
 src/
   index.css                 기본 문서 스타일(리셋·스크롤바·앱 잔손질)
-  styles/tokens.css         --tv-* 토큰(색·치수·테마)
+  styles/tokens.css         --tv-* 토큰(색·치수·테마·모션 시간)
+  styles/motion.css         들어올 때의 움직임·버튼 누름 표시·폰 누름 표시
   App.tsx / App.css         셸 조립 + 셸 스타일 전체
   components/
     Icon.tsx                직접 그린 선 아이콘
@@ -161,7 +179,8 @@ src/
     alertSound.ts           Web Audio 알림 소리 · alertTimingDraft.ts 알림 창 트리거·만료 입력 검사
     symbols.ts              SymbolInfo·표시 심볼·이름표·가격 자릿수·아이콘 코드·거래소 이름(시장별)
     market/                 시장 공급자 층 — types(Candle·Interval·Ticker24h) · ids(심볼 id·주기 계획) · bars(봉 경계·묶기) ·
-                            binance(선물·현물) · upbit · yahoo(+ yahooNames 한글 이름표, yahooProxy 프록시 검증) · index(봉·시세·검색 창구) · live(웹소켓·폴링)
+                            binance(선물·현물) · upbit · yahoo(+ yahooNames 한글 이름표, yahooProxy 프록시 검증) · index(봉·시세·검색 창구) · live(웹소켓·폴링) ·
+                            candleCache(봉 캐시 — 메모리 + IndexedDB, 마우스를 올렸을 때 미리 받기)
     timezone.ts             차트 시간대 계산(Intl 인자·검증·벽시계↔epoch)
     paper/                  모의거래 계약(types)·엔진(engine, 순수 함수)·OKX 규칙(rules)·명령(commands)·context
   chart/trade/              차트 위 거래 선(TradeOverlay)
@@ -169,4 +188,5 @@ src/
                             toolsA(채널·피치포크 변형, 갠·피보나치 추가 도구, 회전 사각형·경로·원·폴리라인·호·곡선 — 모양 목록 하나로 그리기와 잡기)
                             toolsB·studiesB(패턴·엘리엇 파동·주기·말풍선 등 주석·예측·바 패턴·앵커 VWAP·앵커 볼륨 프로파일 — 그리기·잡기와 봉 계산)
   chart/crosshairSync.ts    분할 칸끼리 십자선 시각·가격을 주고받는 모듈 구독
+  chart/plotData.ts         지표 선 값을 시리즈에 넣기(달라진 끝 점만 update)
 ```

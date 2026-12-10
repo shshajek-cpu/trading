@@ -1,0 +1,219 @@
+/* 모션 — 짧고 기능적인 움직임만 둔다. 시간·곡선은 tokens.css 의 --tv-dur-* / --tv-ease-out.
+
+   규칙
+   · 겹침 요소(메뉴·대화상자·서랍·토스트·툴팁)는 들어올 때만 움직이고, 닫을 때는 바로 사라진다 — 다음 조작을 기다리게 하지 않는다.
+   · 자주 훑는 목록 행(메뉴 항목·관심 목록)은 올리는 즉시 색이 바뀐다. 버튼은 올릴 때는 즉시, 뗄 때만 부드럽게 빠진다.
+   · opacity·transform 만 움직인다(합성기에서 돈다). 크기·위치는 움직이지 않는다 — 차트가 다시 그려지지 않게.
+   · 키보드로 여는 것(숫자 → 주기 상자)은 움직이지 않는다.
+   · 움직임 줄이기(prefers-reduced-motion)는 index.css 가 길이를 0 으로 만든다. 끝없이 도는 것은 맨 아래에서 따로 끈다.
+   겉모습은 여전히 평면이다 — 블러·유리·빛 번짐은 쓰지 않는다. */
+
+@keyframes tv-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 메뉴: 붙은 쪽에서 4px 밀려 나온다. 방향은 Popover 가 data-side 로 알려 준다. */
+@keyframes tv-pop-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--tv-enter-x, 0), var(--tv-enter-y, -4px));
+  }
+}
+
+@keyframes tv-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+/* 폰의 전체 화면 대화상자 — 줄이지 않고 아래에서 올라온다. */
+@keyframes tv-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes tv-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes tv-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+/* ── 겹침 요소가 들어올 때 ── */
+.tv-popover {
+  animation: tv-pop-in var(--tv-dur-enter) var(--tv-ease-out);
+}
+
+.tv-popover[data-side='top'] {
+  --tv-enter-y: 4px;
+}
+
+.tv-popover[data-side='right'] {
+  --tv-enter-x: -4px;
+  --tv-enter-y: 0px;
+}
+
+.tv-popover[data-side='left'] {
+  --tv-enter-x: 4px;
+  --tv-enter-y: 0px;
+}
+
+.tv-tooltip {
+  animation: tv-fade-in 0.1s ease-out;
+}
+
+.tv-dialog-backdrop,
+.tv-drawer-backdrop {
+  animation: tv-fade-in var(--tv-dur-surface) ease-out;
+}
+
+.tv-dialog {
+  animation: tv-dialog-in var(--tv-dur-surface) var(--tv-ease-out);
+}
+
+.tv-drawer {
+  animation: tv-drawer-in 0.22s var(--tv-ease-out);
+}
+
+.toast {
+  animation: tv-toast-in 0.22s var(--tv-ease-out);
+}
+
+.tv-widget-page {
+  animation: tv-fade-in var(--tv-dur-enter) ease-out;
+}
+
+/* 차트 위에 뜨는 것들. 가운데 맞춤에 transform 을 쓰는 것이 있어 투명도만 움직인다. */
+.scroll-realtime-btn,
+.replay-controller,
+.replay-hint,
+.replay-speed-menu,
+.loading-older,
+.cell-stale-note {
+  animation: tv-fade-in var(--tv-dur-enter) ease-out;
+}
+
+/* 불러오는 중 가림막은 0.12초 뒤에 나타난다 — 금방 끝나는 로딩에 번쩍이지 않게. */
+.overlay:not(.error) {
+  animation: tv-fade-in 0.18s ease-out 0.12s both;
+}
+
+@media (width <= 900px) {
+  .tv-dialog,
+  .toast {
+    animation-name: tv-rise-in;
+  }
+}
+
+/* ── 버튼: 올릴 때는 즉시, 뗄 때만 부드럽게. 누르면 살짝 들어간다. ── */
+.tv-tb-btn,
+.tv-interval-btn,
+.tv-range-btn,
+.tv-symbol-pill,
+.tv-widget-tab,
+.tv-icon-btn,
+.tv-btn,
+.tv-pill,
+.tv-dialog-close,
+.toast-action,
+.toast-close {
+  transition:
+    background-color var(--tv-fast),
+    color var(--tv-fast),
+    transform 0.08s ease-out;
+}
+
+.tv-tb-btn:hover,
+.tv-interval-btn:hover,
+.tv-range-btn:hover,
+.tv-symbol-pill:hover,
+.tv-widget-tab:hover,
+.tv-icon-btn:hover,
+.tv-btn:hover,
+.tv-pill:hover,
+.tv-dialog-close:hover,
+.toast-action:hover,
+.toast-close:hover {
+  transition-duration: 0s, 0s, 0.08s;
+}
+
+.tv-tb-btn:active:not(:disabled),
+.tv-interval-btn:active:not(.unsupported),
+.tv-range-btn:active,
+.tv-widget-tab:active,
+.tv-icon-btn:active,
+.tv-btn:active,
+.tv-pill:active,
+.tv-dialog-close:active,
+.toast-action:active,
+.toast-close:active {
+  transform: scale(0.96);
+}
+
+.tv-symbol-pill:active {
+  transform: scale(0.98);
+}
+
+/* 활성 칸 테두리·범례 접기 화살표. */
+.chart-cell {
+  transition: box-shadow var(--tv-fast);
+}
+
+.tv-legend-collapse > span:first-child {
+  display: inline-flex;
+  transition: transform var(--tv-fast);
+}
+
+/* ── 손가락: 누른 자리가 바로 보이게 ──
+   폰 화면에는 hover 가 없고 탭 하이라이트도 꺼 두어(index.css) 누른 표시가 따로 필요하다.
+   목록 행은 0.05초 늦게 칠한다 — 스크롤하려고 댄 손가락에 행이 번쩍이지 않게. */
+@media (hover: none) {
+  .m-tab,
+  .m-tile,
+  .m-chip,
+  .m-chartbar button,
+  .m-sheet-close {
+    transition:
+      transform 0.1s ease-out,
+      opacity 0.1s ease-out;
+  }
+
+  .m-tab:active,
+  .m-tile:active:not(:disabled),
+  .m-chip:active,
+  .m-chartbar button:active,
+  .m-sheet-close:active {
+    transform: scale(0.96);
+    opacity: 0.7;
+    transition-duration: 0s;
+  }
+
+  .m-list-row:active,
+  .m-menu-row:active,
+  .wl-row:active,
+  .tv-menu-item:active:not(.disabled):not(.active),
+  .tv-drawer-item:active {
+    background-color: var(--tv-hover);
+    transition: background-color 0s linear 0.05s;
+  }
+}
+
+/* ── 움직임 줄이기: 끝없이 도는 진행 줄은 멈춘 채 보인다 ── */
+@media (prefers-reduced-motion: reduce) {
+  .cell-loadbar::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}

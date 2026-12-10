@@ -49,6 +49,20 @@ interface ReplayBase {
 /** 늘 같은 빈 목록 — 비워 둘 때 차트·지표가 새 배열로 착각해 다시 계산하지 않게 한다. */
 const EMPTY_CANDLES: Candle[] = []
 
+/** 시각 오름차순 봉 목록에서 그 시각의 봉(없으면 null). 십자선을 옮길 때마다 불린다. */
+function barAt(candles: Candle[], time: number): Candle | null {
+  let lo = 0
+  let hi = candles.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const t = candles[mid].time
+    if (t === time) return candles[mid]
+    if (t < time) lo = mid + 1
+    else hi = mid - 1
+  }
+  return null
+}
+
 /**
  * 범례 지표 줄을 접어 두었는가 — 칸마다(PiP 는 따로) 기기에 기억한다. 안 기억하면 새로고침·종목·주기를
  * 바꿀 때마다 도로 펼쳐지거나 접혀 매번 다시 눌러야 한다. 처음(기억한 값이 없을 때)은 접은 채 시작한다 —
@@ -235,7 +249,7 @@ export function ChartCell({
   const [replayBase, setReplayBase] = useState<ReplayBase | null>(null)
 
   const ticker = useTicker24h(symbol)
-  const { candles, loading, error, reload, loadOlder, loadingOlder, exhausted, commit } = useKlines(symbol, interval)
+  const { candles, stale, loading, error, reload, loadOlder, loadingOlder, exhausted, commit } = useKlines(symbol, interval)
   const infos = useSymbols([symbol, ...compare])
   const symbolInfo = infos.find((i) => i.symbol === symbol)
 
@@ -351,14 +365,16 @@ export function ChartCell({
   // 심볼/주기 변경 시 이전 실시간 봉 폐기.
   const seriesKey = `${symbol}-${interval}`
   const seriesKeyRef = useRef(seriesKey)
-  // 종목·주기를 바꾼 순간의 봉 목록. 새 종목의 봉이 올 때까지 candles 는 이 목록(옛 종목 것)이다.
+  // 종목·주기를 바꾼 순간의 봉 목록 — 비어 있거나 캐시에서 꺼낸 봉이다. 거래소에서 새로 받으면 목록이 바뀐다.
   const staleCandlesRef = useRef<Candle[] | null>(null)
   if (seriesKeyRef.current !== seriesKey) {
     seriesKeyRef.current = seriesKey
     staleCandlesRef.current = candles
     if (liveCandle !== null) setLiveCandle(null)
   }
-  const candlesFresh = candles !== staleCandlesRef.current
+  // 지금 종목·주기의 봉을 거래소에서 받았는가. 캐시에서 꺼낸 봉(stale)은 차트에는 바로 그리지만,
+  // 최근 봉이 빠져 있을 수 있어 리플레이 스냅샷에는 쓰지 않는다.
+  const candlesFresh = !stale && candles !== staleCandlesRef.current
 
   const mergedCandles = useMemo(() => {
     if (candles.length === 0 || !liveCandle) return candles
@@ -474,7 +490,7 @@ export function ChartCell({
   // 범례에 쓸 봉 — 크로스헤어를 올렸으면 그 봉, 아니면 마지막.
   const legendCandle = useMemo(() => {
     if (hoverTime !== null) {
-      const found = chartCandles.find((c) => c.time === hoverTime)
+      const found = barAt(chartCandles, hoverTime)
       if (found) return found
     }
     return chartCandles[chartCandles.length - 1] ?? null
@@ -547,6 +563,9 @@ export function ChartCell({
     },
     [pricePrecision],
   )
+  // Chart 는 memo 다 — 십자선을 옮겨 범례만 바뀔 때 차트·그리기 오버레이까지 다시 그리지 않게, 넘기는 콜백을 고정한다.
+  const handleReachStart = useCallback(() => void loadOlder(), [loadOlder])
+  const handlePanes = useCallback((list: PaneInfo[], axisWidth: number) => setPanes({ list, axisWidth }), [])
   // 미니창(PiP)은 보기 전용이다 — 설정·알림 창이 본 창에 뜨므로 범례 조작 버튼을 두지 않는다.
   const legendControls = cellIndex !== null
 
@@ -691,10 +710,11 @@ export function ChartCell({
           onUpdateDrawing={onUpdateDrawing}
           onRemoveDrawing={onRemoveDrawing}
           onToolDone={onToolDone}
-          onReachStart={() => void loadOlder()}
+          onReachStart={handleReachStart}
           exhausted={exhausted}
+          stale={stale}
           onHoverTime={setHoverTime}
-          onPanes={(list, axisWidth) => setPanes({ list, axisWidth })}
+          onPanes={handlePanes}
           replayPick={replayPicking}
           captureClicks={pinMode || replayPicking}
           onChartClick={handleChartClick}
@@ -833,6 +853,15 @@ export function ChartCell({
           >
             <Ctl name="gear" />
           </button>
+        )}
+
+        {/* 받아 둔 봉을 먼저 그려 둔 채 새로 받는 동안 — 칸 맨 위의 얇은 진행 줄(금방 끝나면 보이지 않는다). */}
+        {stale && loading && <div className="cell-loadbar" aria-hidden="true" />}
+        {/* 새로 받지 못한 채 받아 둔 봉만 보이는 중 — 최근 봉이 빠져 있을 수 있음을 알린다(곧 다시 받는다). */}
+        {stale && error && !loading && chartCandles.length > 0 && (
+          <div className="cell-stale-note" role="status">
+            최근 봉을 받지 못했습니다 · 다시 시도합니다
+          </div>
         )}
 
         {loadingOlder && (

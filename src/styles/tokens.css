@@ -88,8 +88,11 @@
   --tv-radius-sm: 4px;
   --tv-radius-pill: 14px;
 
-  /* Motion */
+  /* Motion — 쓰는 자리와 규칙은 styles/motion.css */
   --tv-fast: 0.12s ease;
+  --tv-ease-out: cubic-bezier(0.2, 0, 0, 1); /* 빠르게 나와 부드럽게 멈춘다 */
+  --tv-dur-enter: 0.14s; /* 메뉴·위젯 페이지·차트 위 버튼 */
+  --tv-dur-surface: 0.16s; /* 대화상자·서랍 배경 */
 
   /* Safe areas (installed PWA) */
   --sat: env(safe-area-inset-top, 0px);

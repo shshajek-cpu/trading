@@ -113,6 +113,7 @@ import { getChart } from './lib/chartRegistry'
 import { SCALE_MODES, type ChartType, type ScaleMode } from './lib/chartTypes'
 import type { Interval } from './lib/market/types'
 import { supportsInterval, supportsPaperTrading } from './lib/market/ids'
+import { setPrefetchView } from './lib/market/candleCache'
 import type { ChartMenuRequest } from './lib/chartMenu'
 import { INTERVAL_SECONDS } from './lib/intervals'
 import { TOOL_SHORTCUTS, type ShortcutId } from './lib/shortcuts'
@@ -365,6 +366,8 @@ function App() {
   const activeSymbol = activeCell.symbol
   const activeSymbolRef = useRef(activeSymbol)
   activeSymbolRef.current = activeSymbol
+  // 관심 목록 행·주기 버튼에 마우스를 올리면 활성 칸 기준으로 봉을 미리 받는다(lib/market/candleCache).
+  useEffect(() => setPrefetchView(activeSymbol, activeCell.interval), [activeSymbol, activeCell.interval])
   // 한 칸 크게 보기(데스크톱 Alt+Enter, 폰 레이아웃 시트): 분할 화면에서도 활성 칸 하나만 보인다(나머지 칸은 가린 채 마운트해 둔다).
   const maximizedNow = maximized && count > 1
   /** 지금 눈에 보이는 칸의 종목들. */

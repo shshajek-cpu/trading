@@ -417,7 +417,37 @@
 }
 
 /* ── 로딩/오류 오버레이 ── */
-.loading-older {
+/* 받아 둔 봉(캐시)을 먼저 그려 둔 채 새로 받는 동안 — 칸 맨 위의 얇은 진행 줄. 0.25초 안에 끝나면 보이지 않는다. */
+.cell-loadbar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 6;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  animation: tv-fade-in 0.2s ease-out 0.25s both;
+}
+.cell-loadbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: var(--tv-accent);
+  animation: cell-loadbar-slide 1.1s ease-in-out infinite;
+}
+@keyframes cell-loadbar-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.loading-older,
+.cell-stale-note {
   position: absolute;
   top: 8px;
   left: 50%;
@@ -431,6 +461,12 @@
   border-radius: var(--tv-radius);
   color: var(--tv-text-dim);
   font-size: var(--tv-fs-sm);
+  white-space: nowrap;
+}
+/* 받아 둔 봉만 보이는 채 새로 받기에 실패했을 때 — 최근 봉이 빠져 있을 수 있다. */
+.cell-stale-note {
+  color: var(--tv-warn);
+  pointer-events: none;
 }
 
 .overlay {

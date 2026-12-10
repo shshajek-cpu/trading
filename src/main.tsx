@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/tokens.css'
 import './index.css'
+import './styles/motion.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
@@ -48,6 +49,9 @@ if ('serviceWorker' in navigator) {
   })
   window.setInterval(checkForUpdate, 30 * 60 * 1000)
 }
+
+// iOS 사파리는 터치 리스너가 하나도 없으면 :active(누른 표시 — styles/motion.css)를 켜지 않는 버전이 있다.
+document.addEventListener('touchstart', () => {}, { passive: true })
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

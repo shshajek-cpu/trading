@@ -35,7 +35,8 @@ export function Popover({
   children,
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null)
+  // side: 앵커의 어느 쪽에 붙었는가 — 들어오는 움직임의 방향(styles/motion.css)을 정한다.
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number; side: 'top' | 'bottom' | 'left' | 'right' } | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -54,11 +55,13 @@ export function Popover({
       const vh = window.innerHeight
       let left: number
       let top: number
+      let side: 'top' | 'bottom' | 'left' | 'right'
       if (placement.startsWith('right') || placement.startsWith('left')) {
         left = placement.startsWith('right') ? a.right + offset : a.left - offset - w
         if (left + w > vw - MARGIN) left = a.left - offset - w
         if (left < MARGIN) left = a.right + offset
         top = a.top
+        side = left >= a.right ? 'right' : 'left'
       } else {
         left = placement.endsWith('end') ? a.right - w : a.left
         const below = a.bottom + offset
@@ -66,10 +69,11 @@ export function Popover({
         const wantTop = placement.startsWith('top')
         top = wantTop ? (above >= MARGIN ? above : below) : below + h <= vh - MARGIN || above < MARGIN ? below : above
         if (shift && top + h > vh - MARGIN) top = vh - MARGIN - h
+        side = top < a.top ? 'top' : 'bottom'
       }
       left = Math.min(Math.max(MARGIN, left), Math.max(MARGIN, vw - w - MARGIN))
       top = Math.max(MARGIN, top)
-      setPos({ left, top, maxHeight: vh - top - MARGIN })
+      setPos({ left, top, maxHeight: vh - top - MARGIN, side })
     }
     place()
     window.addEventListener('resize', place)
@@ -106,6 +110,7 @@ export function Popover({
     <div
       ref={ref}
       className={`tv-popover${className ? ` ${className}` : ''}`}
+      data-side={pos?.side}
       style={
         pos
           ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight }

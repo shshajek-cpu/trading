@@ -7,6 +7,7 @@ import { Popover, MenuItem } from '../ui/Popover'
 import { SymbolSearchDialog } from '../SymbolSearchDialog'
 import { describeSymbol, displaySymbol, priceDecimals, type SymbolInfo } from '../../lib/symbols'
 import { useSymbols } from '../../hooks/useSymbols'
+import { prefetchSymbolOnHover } from '../../lib/market/candleCache'
 import './widgets.css'
 
 interface WatchlistWidgetProps {
@@ -201,6 +202,7 @@ export function WatchlistWidget({
               onDragOver={(e) => canDrag && e.preventDefault()}
               onDrop={() => canDrag && onDrop(idx)}
               onClick={isEditing ? undefined : () => onPick(s)}
+              {...(isEditing ? null : prefetchSymbolOnHover(s))}
             >
               <CoinIcon symbol={s} size={isPage ? 32 : 18} />
               {isPage && (

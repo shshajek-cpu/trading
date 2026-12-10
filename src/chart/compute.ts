@@ -10,24 +10,41 @@ import { withAlpha, type ChartPalette } from '../lib/theme'
 import {
   volumeTiers,
   adx,
+  aroon,
   atr,
+  awesome,
   bollinger,
+  bollingerPercentB,
+  bollingerWidth,
   cci,
+  cmf,
+  dema,
+  donchian,
   ema,
+  envelope,
+  hma,
   ichimoku,
+  keltner,
   macd,
   mfi,
+  momentum,
   obv,
   psar,
+  roc,
   rsi,
   sma,
+  smma,
   stochRsi,
   stochastic,
+  supertrend,
+  tema,
+  trix,
   vwap,
   volumeRatios,
   vwma,
   williamsR,
   wma,
+  type ChannelResult,
   type LinePoint,
 } from '../lib/indicators'
 import {
@@ -90,7 +107,7 @@ export interface PlotLine {
   type: 'line' | 'histogram'
   points: LinePoint<number>[]
   color: string
-  /** 히스토그램/거래량의 봉별 색. */
+  /** 봉별 색 — 막대(히스토그램·거래량)는 막대마다, 선은 그 점까지의 토막마다(슈퍼트렌드의 추세 색). */
   colors?: string[]
   lineWidth?: 1 | 2 | 3 | 4
   lineStyle?: LineStyle
@@ -249,6 +266,13 @@ export function computeIndicator(
   }
   const dim = palette.textDim
   const lvl = (price: number): LevelLine => ({ price, color: dim, lineStyle: DASHED })
+  const zero: LevelLine = { price: 0, color: dim, lineStyle: DOTTED }
+  /** 중심선 + 위·아래 선(볼린저·엔벨로프·켈트너·돈치안). 색은 [중심선, 위·아래]. */
+  const channel = (b: ChannelResult<number>): PlotLine[] => [
+    { key: 'basis', type: 'line', points: b.basis, color: c[0], legendLabel: '', legendFormat: 'price' },
+    { key: 'upper', type: 'line', points: b.upper, color: c[1], legendFormat: 'price' },
+    { key: 'lower', type: 'line', points: b.lower, color: c[1], legendFormat: 'price' },
+  ]
 
   switch (instance.kind) {
     case 'volume':
@@ -353,22 +377,54 @@ export function computeIndicator(
     case 'sma':
     case 'ema':
     case 'wma':
-    case 'vwma': {
-      const fn = instance.kind === 'ema' ? ema : instance.kind === 'wma' ? wma : instance.kind === 'vwma' ? vwma : sma
+    case 'vwma':
+    case 'smma':
+    case 'hma':
+    case 'dema':
+    case 'tema': {
+      const fn = { sma, ema, wma, vwma, smma, hma, dema, tema }[instance.kind]
       base.lines = [
         { key: 'ma', type: 'line', points: fn(candles, p.length), color: c[0], lineWidth: 2, legendLabel: '', legendFormat: 'price' },
       ]
       break
     }
-    case 'bb': {
-      const b = bollinger(candles, p.length, p.mult)
+    case 'bb':
+      base.lines = channel(bollinger(candles, p.length, p.mult))
+      break
+    case 'envelope':
+      base.lines = channel(envelope(candles, p.length, p.percent, p.exponential !== 0))
+      break
+    case 'keltner':
+      base.lines = channel(keltner(candles, p.length, p.mult, p.atrLength, p.exponential !== 0))
+      break
+    case 'donchian':
+      base.lines = channel(donchian(candles, p.length))
+      break
+    case 'supertrend': {
+      // 선 하나를 추세에 따라 토막마다 다른 색으로 그린다(상승 = 가격 아래 초록, 하락 = 가격 위 빨강).
+      const st = supertrend(candles, p.atrLength, p.factor)
       base.lines = [
-        { key: 'basis', type: 'line', points: b.basis, color: c[0], legendLabel: '', legendFormat: 'price' },
-        { key: 'upper', type: 'line', points: b.upper, color: c[1], legendFormat: 'price' },
-        { key: 'lower', type: 'line', points: b.lower, color: c[1], legendFormat: 'price' },
+        {
+          key: 'st',
+          type: 'line',
+          points: st.line,
+          color: c[0],
+          colors: st.trend.map((t) => (t === 1 ? c[0] : c[1])),
+          lineWidth: 2,
+          legendLabel: '',
+          legendFormat: 'price',
+        },
       ]
       break
     }
+    case 'bbPercent':
+      base.lines = [{ key: 'pctB', type: 'line', points: bollingerPercentB(candles, p.length, p.mult), color: c[0], legendLabel: '' }]
+      base.levels = [lvl(1), lvl(0), { price: 0.5, color: dim, lineStyle: DOTTED }]
+      base.band = { top: 1, bottom: 0, color: `${c[0]}1a` }
+      break
+    case 'bbWidth':
+      base.lines = [{ key: 'width', type: 'line', points: bollingerWidth(candles, p.length, p.mult), color: c[0], legendLabel: '' }]
+      break
     case 'vwap':
       base.lines = [{ key: 'vwap', type: 'line', points: vwap(candles), color: c[0], legendLabel: '', legendFormat: 'price' }]
       break
@@ -478,6 +534,49 @@ export function computeIndicator(
       base.levels = [lvl(25)]
       break
     }
+    case 'momentum':
+      // 값이 가격 단위라 범례는 종목 자릿수로 보인다.
+      base.lines = [{ key: 'mom', type: 'line', points: momentum(candles, p.length), color: c[0], legendLabel: '', legendFormat: 'price' }]
+      base.levels = [zero]
+      break
+    case 'roc':
+      base.lines = [{ key: 'roc', type: 'line', points: roc(candles, p.length), color: c[0], legendLabel: '' }]
+      base.levels = [zero]
+      break
+    case 'ao': {
+      // 직전 막대보다 커지면 초록, 줄어들면 빨강(값의 부호가 아니라 방향).
+      const points = awesome(candles)
+      base.lines = [
+        {
+          key: 'ao',
+          type: 'histogram',
+          points,
+          color: c[0],
+          colors: points.map((pt, i) => (i === 0 || pt.value >= points[i - 1].value ? c[0] : c[1])),
+          legendLabel: '',
+          legendFormat: 'price',
+        },
+      ]
+      base.levels = [zero]
+      break
+    }
+    case 'aroon': {
+      const a = aroon(candles, p.length)
+      base.lines = [
+        { key: 'aroonUp', type: 'line', points: a.up, color: c[0], legendLabel: 'Up' },
+        { key: 'aroonDown', type: 'line', points: a.down, color: c[1], legendLabel: 'Down' },
+      ]
+      base.levels = [lvl(70), lvl(30)]
+      break
+    }
+    case 'cmf':
+      base.lines = [{ key: 'cmf', type: 'line', points: cmf(candles, p.length), color: c[0], legendLabel: '' }]
+      base.levels = [zero]
+      break
+    case 'trix':
+      base.lines = [{ key: 'trix', type: 'line', points: trix(candles, p.length), color: c[0], legendLabel: '' }]
+      base.levels = [zero]
+      break
   }
   return base
 }
@@ -487,6 +586,20 @@ function formatVolume(value: number): string {
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`
   if (value >= 1e3) return `${(value / 1e3).toFixed(2)}K`
   return value.toFixed(2)
+}
+
+/** 시각 오름차순 점 목록에서 그 시각의 점이 있는 자리(없으면 -1). 십자선을 옮길 때마다 선마다 불린다. */
+function indexAtTime(points: LinePoint<number>[], time: number): number {
+  let lo = 0
+  let hi = points.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const t = points[mid].time
+    if (t === time) return mid
+    if (t < time) lo = mid + 1
+    else hi = mid - 1
+  }
+  return -1
 }
 
 export interface LegendEntry {
@@ -507,9 +620,9 @@ export function indicatorLegend(
   const out: LegendEntry[] = []
   for (const line of computed.lines) {
     if (line.legendLabel === undefined) continue
-    let point: LinePoint<number> | undefined
-    if (atTime !== null) point = line.points.find((pt) => pt.time === atTime)
-    if (!point) point = line.points[line.points.length - 1]
+    let at = atTime === null ? -1 : indexAtTime(line.points, atTime)
+    if (at < 0) at = line.points.length - 1
+    const point = line.points[at]
     if (!point) continue
     const fmt = line.legendFormat ?? 'fixed2'
     const text =
@@ -521,7 +634,9 @@ export function indicatorLegend(
             ? `${point.value.toFixed(1)}x`
             : point.value.toFixed(2)
     const z = line.legendZones
-    const color = z && point.value > z.above ? z.aboveColor : z && point.value < z.below ? z.belowColor : line.color
+    // 토막마다 색이 다른 선(슈퍼트렌드)은 그 봉의 색으로 보인다.
+    const own = line.type === 'line' && line.colors ? line.colors[at] : line.color
+    const color = z && point.value > z.above ? z.aboveColor : z && point.value < z.below ? z.belowColor : own
     out.push({ label: line.legendLabel || undefined, text, color })
   }
   return out
@@ -556,6 +671,16 @@ const PLOT_NAMES: Record<string, string> = {
   adx: 'ADX',
   plus: '+DI',
   minus: '-DI',
+  st: '슈퍼트렌드',
+  pctB: '%B',
+  width: '밴드 폭 (%)',
+  mom: '모멘텀',
+  roc: 'ROC',
+  ao: 'AO',
+  aroonUp: 'Aroon Up',
+  aroonDown: 'Aroon Down',
+  cmf: 'CMF',
+  trix: 'TRIX',
 }
 
 export function plotName(line: PlotLine): string {
