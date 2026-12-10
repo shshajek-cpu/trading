@@ -7,17 +7,15 @@ import { pitchforkDir, type Pt } from './geometry'
 import { anchorPointsA, isToolA, renderToolA } from './toolsA'
 import { anchorPointsB, renderGroupB } from './toolsB'
 import {
-  FIB_EXT_LEVELS,
   REGRESSION_DEVIATION,
   fibExtensionPrice,
+  fibLevelsOf,
   fibTimeZoneLogicals,
   profileFor,
   profileWidth,
   regressionFor,
   regressionValue,
 } from './studies'
-
-export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const
 
 /** 피보나치 레벨의 가격. TradingView 처럼 첫 점(시작)이 1, 둘째 점(끝)이 0 — 0.618 은 끝에서 되돌린 61.8% 자리다. */
 export function fibPrice(d: Drawing, level: number): number {
@@ -558,7 +556,7 @@ function drawFib(rc: RenderScope, d: Drawing, pts: (Pt | null)[]): void {
   const [a, b] = pts
   if (!a || !b) return
   guide(rc.ctx, d.style, a, b)
-  drawFibLevels(rc, d.style, FIB_LEVELS, (lvl) => fibPrice(d, lvl), Math.min(a.x, b.x), Math.max(a.x, b.x))
+  drawFibLevels(rc, d.style, fibLevelsOf(d), (lvl) => fibPrice(d, lvl), Math.min(a.x, b.x), Math.max(a.x, b.x))
 }
 
 /** 추세 기반 피보나치 확장 레벨선의 가로 구간: 셋째 점에서 1→2 움직임의 폭만큼 오른쪽(최소 40px). */
@@ -576,7 +574,7 @@ function drawFibExtension(rc: RenderScope, d: Drawing, pts: (Pt | null)[]): void
   guide(rc.ctx, s, b, c)
   const [x1, x2] = fibExtensionSpan(a, b, c)
   const [p1, p2, p3] = d.points
-  drawFibLevels(rc, s, FIB_EXT_LEVELS, (lvl) => fibExtensionPrice(p1.price, p2.price, p3.price, lvl), x1, x2)
+  drawFibLevels(rc, s, fibLevelsOf(d), (lvl) => fibExtensionPrice(p1.price, p2.price, p3.price, lvl), x1, x2)
 }
 
 /** 피보나치 타임 존 세로선의 x 와 배수. 봉 수로 세므로 두 점의 논리 인덱스에서 바로 찍는다. */

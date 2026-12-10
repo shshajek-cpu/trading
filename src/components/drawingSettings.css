@@ -1,0 +1,75 @@
+/* 그림 설정 창 — 틀(.ind-settings · .tv-field · .seg-tabs)은 지표 설정 창과 같이 쓰고, 좌표·레벨 탭만 여기서 꾸민다. */
+
+/* ── 좌표: 점마다 한 묶음 ── */
+.ds-point {
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--tv-border);
+}
+.ds-point:first-child {
+  border-top: 0;
+}
+.ds-point legend {
+  padding: 10px 0 0;
+  color: var(--tv-text-dim);
+  font-size: var(--tv-fs-xs);
+}
+.ds-price {
+  width: 140px;
+  text-align: right;
+}
+.ds-date {
+  width: 140px;
+}
+.ds .tv-input.invalid {
+  border-color: var(--tv-down);
+}
+
+/* ── 레벨: 체크 목록 + 직접 추가 ── */
+.ds-levels {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px 8px;
+  padding-top: 4px;
+}
+.ds-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--tv-text);
+  cursor: pointer;
+}
+.ds-level input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--tv-accent);
+}
+.ds-level-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ds-level-add .tv-input {
+  flex: 1;
+  min-width: 0;
+}
+.ds-note {
+  margin: 8px 0 0;
+  color: var(--tv-text-dim);
+  font-size: var(--tv-fs-xs);
+  line-height: 1.5;
+}
+
+/* 폰: 체크 줄을 손가락 크기로. */
+@media (hover: none) {
+  .ds-level {
+    min-height: 44px;
+  }
+  .ds-level input {
+    width: 20px;
+    height: 20px;
+  }
+}

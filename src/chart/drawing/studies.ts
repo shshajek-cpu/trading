@@ -6,8 +6,30 @@ import type { Candle } from '../../lib/market/types'
 import type { Drawing } from '../../lib/drawings'
 import { computeVolumeProfile, type VolumeProfile } from '../volumeProfile'
 
+/** 피보나치 되돌림 레벨(TradingView 기본 표와 같은 값). */
+export const FIB_RETRACEMENT_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const
+
 /** 추세 기반 피보나치 확장 레벨(TradingView 기본 표와 같은 값). */
 export const FIB_EXT_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618, 2.618, 3.618, 4.236] as const
+
+/** 레벨을 골라 그릴 수 있는 그림의 기본 레벨 표. 그런 그림이 아니면 null. */
+export function fibDefaultLevels(kind: Drawing['kind']): readonly number[] | null {
+  if (kind === 'fibRetracement') return FIB_RETRACEMENT_LEVELS
+  if (kind === 'fibExtension') return FIB_EXT_LEVELS
+  return null
+}
+
+/**
+ * 그림에 그릴 피보나치 레벨(오름차순) — 설정 창에서 고른 레벨이 있으면 그것, 없으면 기본 표.
+ * 저장본은 다른 기기·옛 빌드에서 올 수 있어 숫자가 아닌 값은 걸러 낸다.
+ */
+export function fibLevelsOf(d: Drawing): readonly number[] {
+  const fallback = fibDefaultLevels(d.kind) ?? FIB_RETRACEMENT_LEVELS
+  const own: unknown = d.style.fibLevels
+  if (!Array.isArray(own)) return fallback
+  const levels = own.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b)
+  return levels.length > 0 ? levels : fallback
+}
 
 /** 1→2 움직임(p2 − p1)을 셋째 점 p3 에서 level 배만큼 이은 가격. */
 export function fibExtensionPrice(p1: number, p2: number, p3: number, level: number): number {

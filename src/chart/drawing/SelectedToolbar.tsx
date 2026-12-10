@@ -1,8 +1,11 @@
 import { useRef, useState } from 'react'
-import type { Drawing, DrawingKind, DrawingStyle } from '../../lib/drawings'
+import type { Drawing, DrawingStyle } from '../../lib/drawings'
 import { withAlpha } from '../../lib/theme'
 import { Popover, MenuSection, MenuItem } from '../../components/ui/Popover'
+import { Icon } from '../../components/Icon'
+import { openDrawingSettings } from '../../lib/drawingSettings'
 import { ToolIcon } from './toolIcons'
+import { drawingHasFill, drawingHasText, fillIsOptional } from './kinds'
 import { profileOptions } from './studies'
 import { tip } from '../../lib/tooltip'
 import { lineAlertMode, LINE_ALERT_HINTS } from '../../lib/alertRules'
@@ -15,43 +18,6 @@ export interface SelectedToolbarProps {
   onClone: (d: Drawing) => void
   onEditText: (d: Drawing) => void
   palette: readonly string[]
-}
-
-const FILL_KINDS: Record<DrawingKind, true | undefined> = {
-  rectangle: true, ellipse: true, triangle: true, parallelChannel: true,
-  fibRetracement: true, priceRange: true, dateRange: true, datePriceRange: true,
-  longPosition: true, shortPosition: true,
-  regressionTrend: true, pitchfork: true, note: true,
-  trend: undefined, ray: undefined, infoLine: undefined, extended: undefined,
-  trendAngle: undefined, horizontal: undefined, horizontalRay: undefined,
-  vertical: undefined, crossLine: undefined, brush: undefined, text: undefined,
-  arrowLine: undefined, arrowMarkUp: undefined, arrowMarkDown: undefined,
-  fibExtension: undefined, fibTimeZone: undefined, fixedRangeVolumeProfile: undefined,
-  disjointChannel: true, flatTopBottom: true, schiffPitchfork: true, modifiedSchiffPitchfork: true,
-  insidePitchfork: true, pitchfan: true, gannBox: true, gannSquareFixed: true,
-  rotatedRectangle: true, circle: true, polyline: true, arc: true,
-  fibChannel: undefined, fibTimeTrend: undefined, fibCircles: undefined, fibSpeedFan: undefined,
-  fibSpeedArcs: undefined, fibWedge: undefined, fibSpiral: undefined, gannFan: undefined,
-  path: undefined, curve: undefined, doubleCurve: undefined,
-  xabcd: true, cypher: true, headShoulders: true, trianglePattern: true, projection: true, anchoredVwap: true,
-  callout: true, comment: true, signpost: true,
-  abcd: undefined, threeDrives: undefined, elliottImpulse: undefined, elliottCorrection: undefined,
-  elliottTriangle: undefined, elliottDoubleCombo: undefined, elliottTripleCombo: undefined,
-  cyclicLines: undefined, timeCycles: undefined, sineLine: undefined, priceLabel: undefined, priceNote: undefined,
-  flagMark: undefined, forecast: undefined, barsPattern: undefined, anchoredVolumeProfile: undefined,
-}
-
-/** 채움을 끌 수 있는 그림 — 채움 메뉴에 "채우지 않음"이 붙는다. */
-const OPTIONAL_FILL: Record<string, true> = {
-  regressionTrend: true, pitchfork: true,
-  disjointChannel: true, flatTopBottom: true, schiffPitchfork: true, modifiedSchiffPitchfork: true,
-  insidePitchfork: true, pitchfan: true, gannBox: true, gannSquareFixed: true,
-  rotatedRectangle: true, circle: true, polyline: true, arc: true,
-  xabcd: true, cypher: true, headShoulders: true, trianglePattern: true, projection: true, anchoredVwap: true,
-}
-
-const TEXT_KINDS: Record<string, true> = {
-  text: true, note: true, arrowMarkUp: true, arrowMarkDown: true, callout: true, comment: true, signpost: true,
 }
 
 /** 앵커 VWAP 표준편차 밴드 선택지. */
@@ -92,8 +58,8 @@ export function SelectedToolbar({
   const dragRef = useRef<{ dx: number; dy: number } | null>(null)
 
   const s = drawing.style
-  const hasFill = FILL_KINDS[drawing.kind] === true
-  const isText = TEXT_KINDS[drawing.kind] === true
+  const hasFill = drawingHasFill(drawing.kind)
+  const isText = drawingHasText(drawing.kind)
   const lockedNow = globalLocked || drawing.locked
   // 알림을 걸 수 있는 그림(수평선·추세선·레이·채널·사각형·수직선 등)이면 알림(종) 버튼을 보인다.
   const alertMode = lineAlertMode(drawing.kind)
@@ -173,7 +139,7 @@ export function SelectedToolbar({
               value={s.fillColor ?? s.color}
               onPick={(c) => { setStyle({ fillColor: withAlpha(c, 0.2) }); setMenu(null) }}
             />
-            {OPTIONAL_FILL[drawing.kind] && (
+            {fillIsOptional(drawing.kind) && (
               <MenuSection>
                 <MenuItem
                   label="채우지 않음"
@@ -307,6 +273,16 @@ export function SelectedToolbar({
           </Popover>
         </>
       )}
+
+      <button
+        type="button"
+        className="tv-draw-selbtn"
+        {...tip('설정', '색·굵기·채움과 점마다의 가격·시각을 숫자로 넣습니다. 피보나치는 그릴 레벨도 고릅니다.')}
+        aria-label="그림 설정"
+        onClick={() => openDrawingSettings(drawing.id)}
+      >
+        <Icon name="settings" size={20} />
+      </button>
 
       {alertMode && (
         <button

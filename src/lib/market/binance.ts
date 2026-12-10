@@ -338,6 +338,30 @@ export async function fetchDepth(symbol: string, limit: 50 | 100 = 50, signal?: 
   return { bids: levels(raw.bids), asks: levels(raw.asks), time: raw.T }
 }
 
+/** 선물 호가 스트림은 `/public` 경로에서 온다 — `/market` 에 붙으면 연결만 되고 데이터가 오지 않는다. */
+const PUBLIC_WS = 'wss://fstream.binance.com/public/stream?streams='
+
+/** 호가 상위 20단계 스트림 주소. 매번 20단계를 통째로 보낸다(선물 250ms, 현물 100ms 마다). */
+export function depthStreamUrl(venue: BinanceVenue, symbol: string): string {
+  const name = toStreamSymbol(symbol)
+  return venue === 'futures' ? `${PUBLIC_WS}${name}@depth20` : `${SPOT_WS}${name}@depth20@100ms`
+}
+
+/** 호가 상위 단계 스트림 이벤트. 선물은 b/a 와 거래 엔진 시각 T, 현물은 bids/asks 만 온다. */
+export interface DepthStreamEvent {
+  T?: number
+  b?: [string, string][]
+  a?: [string, string][]
+  bids?: [string, string][]
+  asks?: [string, string][]
+}
+
+export function normalizeStreamDepth(d: DepthStreamEvent): OrderBook {
+  const levels = (rows: [string, string][] | undefined): [number, number][] =>
+    (rows ?? []).map(([p, q]) => [Number(p), Number(q)])
+  return { bids: levels(d.b ?? d.bids), asks: levels(d.a ?? d.asks), time: d.T ?? Date.now() }
+}
+
 /** 마크 가격·펀딩 정보. */
 export interface PremiumIndex {
   mark: number

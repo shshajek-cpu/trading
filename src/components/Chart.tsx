@@ -57,6 +57,16 @@ import { VisibleRangeProfilePrimitive } from '../chart/volumeProfile'
 import type { ComputedIndicator, LevelLine } from '../chart/compute'
 import { applyPlotData, type AppliedLine, type IndicatorSeries } from '../chart/plotData'
 import { publishCrosshair, subscribeCrosshair } from '../chart/crosshairSync'
+import {
+  claimTimeSync,
+  isTimeSyncSource,
+  logicalToTime,
+  publishTimeRange,
+  releaseTimeSync,
+  subscribeTimeRange,
+  timeToLogical,
+  type TimeSyncMessage,
+} from '../chart/timeSync'
 import { tip } from '../lib/tooltip'
 
 /** 오실레이터 패널의 상단 y 좌표 — ChartCell 이 그 자리에 범례 줄을 놓는다. */
@@ -134,6 +144,11 @@ export interface ChartProps {
   onNotice?: (message: string) => void
   /** 켜면 다른 분할 칸과 십자선을 맞춘다(crosshairSync) — 같은 종목 칸은 가로선 가격까지, 다른 종목 칸은 세로선만. */
   syncCrosshair?: boolean
+  /**
+   * 켜면 다른 분할 칸과 시간축을 맞춘다(timeSync) — 사용자가 만진 칸의 오른쪽 끝 시각을 다른 칸이 따라가고,
+   * 주기가 같은 칸은 확대(보이는 봉 수)까지 같아진다.
+   */
+  syncTime?: boolean
   /** 밖(객체 트리)에서 고른 그림 — DrawingOverlay 의 selectRequest 로 넘긴다. */
   drawingSelectRequest?: { id: string; nonce: number } | null
   /** 차트에서 지표 선·막대를 두 번 누르면 — 그 지표(설정 단위 id)의 설정 창을 연다. */
@@ -145,6 +160,10 @@ export interface ChartProps {
   onVolumeProfilePoc?: (instanceId: string, price: number | null) => void
   /** 오른쪽 가격 축을 보일지(폰에서 끌 수 있다). 끄면 현재가·카운트다운 배지도 숨긴다 — 값은 범례에 있다. */
   priceAxisVisible?: boolean
+  /** 최대화한 지표 칸(지표 부분 id) — 그 칸만 크게 보이고 가격 칸을 포함한 나머지는 띠로 줄어든다. 없으면 null. */
+  maximizedPane?: string | null
+  /** 접어 둔 지표 칸(지표 부분 id) — 이름 줄만 남는 띠로 줄인다. */
+  collapsedPanes?: readonly string[]
 }
 
 const asTime = (t: number) => t as UTCTimestamp
@@ -153,6 +172,11 @@ const asTime = (t: number) => t as UTCTimestamp
 const MAX_BACKFILL_CHUNKS = 40
 /** 지표 선을 두 번 누를 때 선 굵기 밖으로 더 봐 주는 거리(px). */
 const LINE_HIT_SLOP = 4
+/** 「최근 봉으로」가 끝 봉까지 옮겨 가는 시간(ms). */
+const SCROLL_LATEST_MS = 280
+/** 접거나 다른 칸을 최대화해 줄인 칸의 높이(px) — 이름 줄 하나가 들어간다. */
+const PANE_STRIP_PX = 30
+const NO_PANES: readonly string[] = []
 
 /**
  * 오른쪽 가격 축 폭(px). 축을 껐다가 막 다시 켠 직후에는 차트가 축을 아직 만들지 않아 width() 가 던진다 —
@@ -297,10 +321,13 @@ export const Chart = memo(function Chart({
   onContextMenu,
   onNotice,
   syncCrosshair,
+  syncTime,
   drawingSelectRequest,
   onEditIndicator,
   onVolumeProfilePoc,
   priceAxisVisible = true,
+  maximizedPane = null,
+  collapsedPanes = NO_PANES,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -481,6 +508,8 @@ export const Chart = memo(function Chart({
   // 통로 구독·그리기 콜백처럼 React 밖에서 불려도 늘 지금 시리즈·색을 본다.
   const applyLiveRef = useRef<() => void>(() => {})
   const syncPriceLineRef = useRef<() => void>(() => {})
+  // 다른 칸이 알려 준 시간 구간을 이 칸에 맞추는 일(10c)도 같은 까닭으로 ref 에 둔다 — 봉이 새로 오면 여기서 다시 맞춘다.
+  const applyTimeSyncRef = useRef<() => void>(() => {})
   /** 마지막으로 반영한 live 값 — 리플레이를 드나들었는지 가린다. */
   const liveAppliedRef = useRef(live)
   useEffect(() => {
@@ -599,7 +628,11 @@ export const Chart = memo(function Chart({
       ts.scrollToPosition(ts.options().rightOffset, false)
       fittedRef.current = true
     }
-    if (!tick) applyPendingRange()
+    if (!tick) {
+      applyPendingRange()
+      // 다른 칸을 따라가는 중이면 새 봉(첫 로드·과거 붙임·종목 바꿈)으로 그 구간을 다시 맞춘다.
+      applyTimeSyncRef.current()
+    }
   }, [candles, mainSeries, chartType, colors, createKey, applyPendingRange, dataKey, interval, live])
 
   // ── 3b) 실시간 틱 — 통로(liveFeed)로 온 봉을 React 를 거치지 않고 시리즈 끝에 바로 넣는다. ──
@@ -1253,6 +1286,101 @@ export const Chart = memo(function Chart({
     }
   }, [syncCrosshair, mainSeries, syncId, showSyncLine, applyCrosshairMode, coverBadge])
 
+  // ── 10c) 칸 사이 시간축 맞추기(timeSync). 차트 API 만 부르고 React 상태는 건드리지 않는다. ──────────
+  // 보내는 칸은 사용자가 마지막으로 만진 칸 하나다. 받은 칸은 구간을 옮기기만 하고 다시 보내지 않는다.
+  const syncTimeRef = useRef(syncTime)
+  syncTimeRef.current = syncTime
+  const intervalRef = useRef(interval)
+  intervalRef.current = interval
+  /** 차트 끝 봉의 번호 — 통로로 온 새 봉이 목록보다 한 봉 앞서 있으면 그 봉까지 센다. */
+  const lastIndex = useCallback((): number => {
+    const list = candlesRef.current
+    const last = list[list.length - 1]
+    const bar = lastBar()
+    return list.length - 1 + (last && bar && bar.time > last.time ? 1 : 0)
+  }, [lastBar])
+  const publishTimeSync = useCallback(() => {
+    const chart = chartRef.current
+    const list = candlesRef.current
+    if (!chart || !syncTimeRef.current || !isTimeSyncSource(syncId) || list.length === 0) return
+    const range = chart.timeScale().getVisibleLogicalRange()
+    if (!range) return
+    const intervalSec = INTERVAL_SECONDS[intervalRef.current]
+    const edge = range.to - lastIndex()
+    publishTimeRange({
+      sourceId: syncId,
+      intervalSec,
+      rightTime: logicalToTime(list, intervalSec, range.to),
+      edgeBars: edge >= 0 ? edge : null,
+      bars: range.to - range.from,
+    })
+  }, [syncId, lastIndex])
+  /** 다른 칸이 마지막으로 알려 준 구간(따라가는 중이 아니면 null). */
+  const syncTargetRef = useRef<TimeSyncMessage | null>(null)
+  /** 이 칸을 보내는 칸으로 삼는다 — 사용자가 이 칸을 만졌거나(누르기·휠) 이 칸에 명령(단축키·기간 버튼)을 내렸다. */
+  const claimTimeSyncHere = useCallback(() => {
+    if (cellIndex === null || isTimeSyncSource(syncId)) return
+    claimTimeSync(syncId)
+    // 따라가던 구간은 버리고, 다른 칸들이 이 칸의 지금 구간을 따르게 한다.
+    syncTargetRef.current = null
+    publishTimeSync()
+  }, [cellIndex, syncId, publishTimeSync])
+  applyTimeSyncRef.current = () => {
+    const chart = chartRef.current
+    const target = syncTargetRef.current
+    const list = candlesRef.current
+    if (!chart || !target || !syncTime || isTimeSyncSource(syncId) || list.length === 0) return
+    const ts = chart.timeScale()
+    // 가려진 칸(다른 칸 크게 보기)은 폭이 0 이다 — 그때 구간을 넣으면 봉 간격이 망가진다. 다시 보일 때 맞춘다.
+    if (ts.width() <= 0) return
+    const own = ts.getVisibleLogicalRange()
+    if (!own) return
+    const intervalSec = INTERVAL_SECONDS[interval]
+    // 주기가 같으면 확대까지, 다르면 이 칸의 확대는 그대로 두고 오른쪽 끝만 맞춘다.
+    const bars = intervalSec === target.intervalSec ? target.bars : own.to - own.from
+    const to = target.edgeBars !== null ? lastIndex() + target.edgeBars : timeToLogical(list, intervalSec, target.rightTime)
+    // 불러올 수 없을 만큼 먼 과거는 좇지 않는다(1분봉 칸이 일봉 칸의 몇 달 전을 따라갈 수는 없다).
+    if (!Number.isFinite(to) || to < -MAX_BACKFILL_CHUNKS * OLDER_CHUNK) return
+    if (Math.abs(own.to - to) < 0.01 && Math.abs(own.to - own.from - bars) < 0.01) return
+    // 과거가 모자라면 구간이 첫 봉에 걸려 12) 가 더 불러오고, 새 봉이 오면 3) 이 이 함수를 다시 부른다.
+    ts.setVisibleLogicalRange({ from: to - bars, to })
+  }
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    container.addEventListener('pointerdown', claimTimeSyncHere)
+    container.addEventListener('wheel', claimTimeSyncHere, { passive: true })
+    return () => {
+      container.removeEventListener('pointerdown', claimTimeSyncHere)
+      container.removeEventListener('wheel', claimTimeSyncHere)
+    }
+  }, [claimTimeSyncHere])
+  useEffect(() => () => releaseTimeSync(syncId), [syncId])
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || !syncTime) return
+    const ts = chart.timeScale()
+    const onSize = () => applyTimeSyncRef.current()
+    ts.subscribeVisibleLogicalRangeChange(publishTimeSync)
+    ts.subscribeSizeChange(onSize)
+    const unsubscribe = subscribeTimeRange((message) => {
+      if (message.sourceId === syncId) return
+      syncTargetRef.current = message
+      // 이 칸이 좇던 기간 버튼·날짜 목표는 버린다 — 두 목표가 번갈아 구간을 옮기지 않게, 이제는 보내는 칸을 따른다.
+      pendingRangeRef.current = null
+      applyTimeSyncRef.current()
+    })
+    // 맞추기를 막 켰다 — 이 칸이 보내는 칸이면 지금 구간을 알린다(다른 칸들이 구독을 마친 뒤에).
+    const hello = window.setTimeout(publishTimeSync, 0)
+    return () => {
+      window.clearTimeout(hello)
+      unsubscribe()
+      ts.unsubscribeVisibleLogicalRangeChange(publishTimeSync)
+      ts.unsubscribeSizeChange(onSize)
+      syncTargetRef.current = null
+    }
+  }, [syncTime, syncId, publishTimeSync])
+
   // ── 11) 핀/리플레이 클릭 캡처(시각 + 가격). ──────────────────────────
   useEffect(() => {
     const chart = chartRef.current
@@ -1435,7 +1563,11 @@ export const Chart = memo(function Chart({
   // 되살아나 사용자가 끌어 놓은 패널 크기를 30ms 뒤 원래대로 되돌린다 — 그래서 여기서 제외한다.
   const oscKey = indicators.filter((c) => !c.overlay && !c.isVolume).map((c) => c.kind).join('+') || 'main'
 
+  // 지표 구성(어느 지표가 어느 칸에 그려지는가). 이 값이 바뀌면 6) 이 지표 시리즈를 모두 다시 쌓아 지표 칸이 새로 생긴다.
+  const paneComposition = indicators.map((c) => `${c.instanceId}:${c.overlay ? 'o' : c.isVolume ? 'v' : 'p'}`).join(',')
+
   // 14a) 패널 구성이 바뀔 때만 저장된 크기를 되돌린다. panes 는 타이머 안에서 지연 조회한다.
+  // 가격 칸 지표만 더해도 지표 칸은 새로 생겨 기본 높이로 돌아가므로, 종류가 그대로여도 구성이 바뀌면 되돌린다.
   useEffect(() => {
     if (!chartRef.current) return
     const restore = window.setTimeout(() => {
@@ -1446,7 +1578,44 @@ export const Chart = memo(function Chart({
       if (saved && saved.length === panes.length) panes.forEach((p, i) => p.setStretchFactor(saved[i]))
     }, 30)
     return () => window.clearTimeout(restore)
-  }, [oscKey])
+  }, [oscKey, paneComposition])
+
+  // 14c) 지표 칸 접기·최대화 — 저장해 둔 높이 비율은 그대로 두고, 접은 칸(또는 최대화한 칸을 뺀 나머지)만 띠로 줄여 덮어쓴다.
+  // 풀면 저장된 비율(없으면 기본: 가격 칸 2, 지표 칸 1)로 돌아간다. 구성이 바뀌어 칸이 새로 생기면 다시 덮어쓴다.
+  const paneOverrideRef = useRef(false)
+  const reportPanesRef = useRef<() => void>(() => {})
+  const collapsedKey = collapsedPanes.join(',')
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    const timer = window.setTimeout(() => {
+      if (chartRef.current !== chart) return
+      const panes = chart.panes()
+      const oscillators = indicatorsRef.current.filter((x) => !x.overlay && !x.isVolume)
+      // 칸 번호 → 지표 부분 id(가격 칸은 null).
+      const ids = panes.map((_, i) => (i === 0 ? null : (oscillators[i - 1]?.instanceId ?? null)))
+      const maximized = maximizedPane !== null && ids.includes(maximizedPane) ? maximizedPane : null
+      const squeezed = ids.map((id) => (maximized !== null ? id !== maximized : id !== null && collapsedPanes.includes(id)))
+      const overriding = panes.length > 1 && squeezed.some(Boolean)
+      if (!overriding && !paneOverrideRef.current) return
+      paneOverrideRef.current = overriding
+      const saved = loadPaneSizes(oscKey)
+      const base = saved && saved.length === panes.length ? saved : panes.map((_, i) => (i === 0 ? 2 : 1))
+      if (overriding) {
+        const total = panes.reduce((sum, p) => sum + p.getHeight(), 0) || 600
+        const strip = Math.min(PANE_STRIP_PX, total / (panes.length * 2))
+        const free = total - strip * squeezed.filter(Boolean).length
+        const freeBase = base.reduce((sum, f, i) => (squeezed[i] ? sum : sum + f), 0) || 1
+        panes.forEach((p, i) => p.setStretchFactor(squeezed[i] ? strip : (free * base[i]) / freeBase))
+      } else {
+        panes.forEach((p, i) => p.setStretchFactor(base[i]))
+      }
+      // 칸 높이는 다음 그리기에서 바뀐다 — 그 뒤에 범례 자리를 바로 다시 잰다(0.5초 타이머를 기다리지 않는다).
+      requestAnimationFrame(() => requestAnimationFrame(() => reportPanesRef.current()))
+    }, 40)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maximizedPane, collapsedKey, oscKey, paneComposition])
 
   // 14b) 패널 위치·축 너비 보고 + 자동스케일 상태 + 리사이즈 종료 시 크기 저장.
   useEffect(() => {
@@ -1490,6 +1659,7 @@ export const Chart = memo(function Chart({
         cbRef.current.onAutoScaleChange?.(auto)
       }
     }
+    reportPanesRef.current = report
     const first = window.setTimeout(report, 80)
     const timer = window.setInterval(report, 500)
 
@@ -1505,7 +1675,8 @@ export const Chart = memo(function Chart({
       if (!downInside) return
       downInside = false
       const c = chartRef.current
-      if (!c) return
+      // 접거나 최대화해 덮어쓴 동안의 비율은 저장하지 않는다 — 풀었을 때 돌아갈 비율을 지우게 된다.
+      if (!c || paneOverrideRef.current) return
       const sizes = c.panes().map((p) => p.getStretchFactor())
       if (sizes.length > 1) savePaneSizes(oscKey, sizes)
     }
@@ -1513,12 +1684,58 @@ export const Chart = memo(function Chart({
     doc.addEventListener('pointerup', onUp)
 
     return () => {
+      reportPanesRef.current = () => {}
       window.clearTimeout(first)
       window.clearInterval(timer)
       container?.removeEventListener('pointerdown', onDown)
       doc.removeEventListener('pointerup', onUp)
     }
   }, [oscKey])
+
+  // ── 14d) 최근 봉으로 — 지금 확대 정도 그대로 맨 끝 봉(오른쪽 여백 포함)까지 미끄러지듯 옮긴다. ──
+  // 라이브러리의 scrollToRealTime() 은 움직임의 마지막 프레임을 넣지 않아 끝 봉 몇 개 앞에서 멈춘다 — 직접 옮겨 끝까지 간다.
+  const scrollAnimRef = useRef(0)
+  const stopScrollAnim = useCallback(() => {
+    cancelAnimationFrame(scrollAnimRef.current)
+    scrollAnimRef.current = 0
+  }, [])
+  const scrollToLatest = useCallback(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    claimTimeSyncHere()
+    const ts = chart.timeScale()
+    const target = ts.options().rightOffset
+    const start = ts.scrollPosition()
+    stopScrollAnim()
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduced || Math.abs(target - start) < 0.5) {
+      ts.scrollToPosition(target, false)
+      return
+    }
+    const startedAt = performance.now()
+    const step = (now: number) => {
+      scrollAnimRef.current = 0
+      if (chartRef.current !== chart) return
+      const progress = Math.min(1, (now - startedAt) / SCROLL_LATEST_MS)
+      // 처음에 빠르고 끝에서 느려진다. 마지막 프레임은 정확히 목표 자리다.
+      const eased = 1 - Math.pow(1 - progress, 3)
+      ts.scrollToPosition(progress >= 1 ? target : start + (target - start) * eased, false)
+      if (progress < 1) scrollAnimRef.current = requestAnimationFrame(step)
+    }
+    scrollAnimRef.current = requestAnimationFrame(step)
+  }, [stopScrollAnim, claimTimeSyncHere])
+  // 옮기는 도중에 사용자가 차트를 잡거나 휠을 굴리면 그만둔다 — 손과 다투지 않게.
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    container.addEventListener('pointerdown', stopScrollAnim)
+    container.addEventListener('wheel', stopScrollAnim, { passive: true })
+    return () => {
+      container.removeEventListener('pointerdown', stopScrollAnim)
+      container.removeEventListener('wheel', stopScrollAnim)
+      stopScrollAnim()
+    }
+  }, [stopScrollAnim])
 
   // ── 15) chartRegistry 등록. ──────────────────────────────────────────
   useEffect(() => {
@@ -1548,18 +1765,21 @@ export const Chart = memo(function Chart({
         return out
       },
       setVisibleRange: (from, to) => {
+        claimTimeSyncHere()
         pendingRangeRef.current = { from, to, attempts: 0, limit: null, target: null }
         applyPendingRange()
       },
       resetView: () => {
+        claimTimeSyncHere()
         chartRef.current?.priceScale('right').applyOptions({ autoScale: true })
         appliedAutoRef.current = true
         cbRef.current.onAutoScaleChange?.(true)
         const n = candlesRef.current.length
         if (n > 0) chartRef.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 150), to: n + 1 })
       },
-      scrollToRealtime: () => chartRef.current?.timeScale().scrollToRealTime(),
+      scrollToRealtime: scrollToLatest,
       resetTimeScale: () => {
+        claimTimeSyncHere()
         const n = candlesRef.current.length
         if (n > 0) chartRef.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 150), to: n + 1 })
       },
@@ -1567,6 +1787,7 @@ export const Chart = memo(function Chart({
         const ts = chartRef.current?.timeScale()
         const range = ts?.getVisibleLogicalRange()
         if (!ts || !range) return
+        claimTimeSyncHere()
         const step = far ? Math.max(1, Math.round((range.to - range.from) / 4)) : 1
         ts.setVisibleLogicalRange({ from: range.from + direction * step, to: range.to + direction * step })
       },
@@ -1574,11 +1795,13 @@ export const Chart = memo(function Chart({
         const ts = chartRef.current?.timeScale()
         const range = ts?.getVisibleLogicalRange()
         if (!ts || !range) return
+        claimTimeSyncHere()
         const width = range.to - range.from
         const next = Math.max(5, direction > 0 ? width * 0.8 : width / 0.8)
         ts.setVisibleLogicalRange({ from: range.to - next, to: range.to })
       },
       goToTime: (time) => {
+        claimTimeSyncHere()
         const range = chartRef.current?.timeScale().getVisibleLogicalRange()
         const bars = range ? Math.max(20, range.to - range.from) : 150
         const half = (bars / 2) * INTERVAL_SECONDS[interval]
@@ -1588,7 +1811,7 @@ export const Chart = memo(function Chart({
     }
     registerChart(cellIndex, handle)
     return () => registerChart(cellIndex, null)
-  }, [cellIndex, symbol, interval, palette, applyPendingRange, lastBar])
+  }, [cellIndex, symbol, interval, palette, applyPendingRange, lastBar, scrollToLatest, claimTimeSyncHere])
 
   // ── 16) 시간 기준 세로 커서 고정 — 스크롤·확대·크기 변화에 맞춰 세로선과 시각 라벨을 옮긴다. ─
   const lockLineRef = useRef<HTMLDivElement>(null)
@@ -1690,7 +1913,7 @@ export const Chart = memo(function Chart({
           style={realtimeBtn}
           {...tip('최근 봉으로', '과거로 옮겨 본 차트를 가장 최근 봉으로 되돌립니다.', undefined, 'left')}
           aria-label="최근 봉으로"
-          onClick={() => chartRef.current?.timeScale().scrollToRealTime()}
+          onClick={scrollToLatest}
         >
           <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true">
             <path d="M3 3l5 5-5 5M8 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />

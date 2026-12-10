@@ -12,7 +12,7 @@ import { exchangeLabel, shortSymbol } from '../lib/symbols'
 import { marketOf } from '../lib/market/ids'
 import type { ChartSettings } from '../lib/chartSettings'
 import type { ChartType, ScaleMode } from '../lib/chartTypes'
-import { INTERVAL_INFO } from '../lib/intervals'
+import { INTERVAL_INFO, INTERVAL_SECONDS } from '../lib/intervals'
 import type { IndicatorInstance } from '../lib/indicatorConfig'
 import { indicatorTitle } from '../lib/indicatorConfig'
 import type { PriceAlert } from '../lib/alertRules'
@@ -21,9 +21,12 @@ import type { Pin } from '../lib/pins'
 import { computeFeatures, MIN_HISTORY, type FeatureSet } from '../lib/features'
 import { CHART_PALETTES } from '../lib/theme'
 import { computeIndicator, displayParts, indicatorLegend, type ComputedIndicator } from '../chart/compute'
-import { formatPrice, barCloseTime } from '../chart/format'
+import { formatPrice, formatVolume, barCloseTime, makeTimeFormatter } from '../chart/format'
 import { createLiveFeed, type LiveBar } from '../chart/liveFeed'
 import { getChart } from '../lib/chartRegistry'
+import { setPaneCollapsed, useCollapsedPanes } from '../lib/paneView'
+import { dataWindowStore, type DataWindowSection } from '../lib/dataWindow'
+import type { Time } from 'lightweight-charts'
 import type { ChartMenuRequest } from '../lib/chartMenu'
 import { tip } from '../lib/tooltip'
 import './chart.css'
@@ -156,14 +159,18 @@ export interface ChartCellProps {
   onNotice?: (message: string) => void
   /** 켜면 다른 분할 칸과 십자선을 맞춘다(같은 종목 칸은 가로선 가격까지). 분할 칸은 늘 켜고, PiP 창은 끈다. */
   syncCrosshair?: boolean
+  /** 켜면 다른 분할 칸과 시간축(스크롤·확대)을 맞춘다. PiP 창은 끈다. */
+  syncTime?: boolean
   /** 밖(객체 트리)에서 고른 그림 — 이 칸에 있으면 선택한다. */
   drawingSelectRequest?: { id: string; nonce: number } | null
   /** 오른쪽 가격 축을 보일지(폰 설정). */
   priceAxisVisible?: boolean
+  /** 켜면 이 칸의 값(십자선이 가리키는 봉 — 시고저종·거래량·지표)을 데이터 창에 올린다. 데이터 창이 열린 동안의 활성 칸만 켠다. */
+  dataWindow?: boolean
 }
 
 /** 범례 조작용 소형 아이콘(직접 그린 SVG). */
-function Ctl({ name }: { name: 'eye' | 'eyeOff' | 'gear' | 'caret' | 'close' | 'bell' | 'pick' }) {
+function Ctl({ name }: { name: 'eye' | 'eyeOff' | 'gear' | 'caret' | 'close' | 'bell' | 'pick' | 'up' | 'down' | 'maximize' | 'fold' }) {
   const p: Record<typeof name, string> = {
     eye: 'M8 3.5C4.5 3.5 2 8 2 8s2.5 4.5 6 4.5S14 8 14 8 11.5 3.5 8 3.5Zm0 7A2.5 2.5 0 1 1 8 5.5a2.5 2.5 0 0 1 0 5Z',
     eyeOff: 'M2 2l12 12M6 6.2A2.5 2.5 0 0 0 9.8 9.8M8 3.5c3.5 0 6 4.5 6 4.5a12 12 0 0 1-1.8 2.3M4 4.6A12 12 0 0 0 2 8s2.5 4.5 6 4.5',
@@ -172,8 +179,12 @@ function Ctl({ name }: { name: 'eye' | 'eyeOff' | 'gear' | 'caret' | 'close' | '
     close: 'M3 3l10 10M13 3 3 13',
     bell: 'M8 2.5a3.5 3.5 0 0 0-3.5 3.5v2.6L3 11h10l-1.5-2.4V6A3.5 3.5 0 0 0 8 2.5ZM6.6 12.8a1.5 1.5 0 0 0 2.8 0',
     pick: 'M8 2v12M2 8h4M4.5 6.5 6 8l-1.5 1.5M14 8h-4M11.5 6.5 10 8l1.5 1.5',
+    up: 'M8 13V3M4 7l4-4 4 4',
+    down: 'M8 3v10M4 9l4 4 4-4',
+    maximize: 'M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3',
+    fold: 'M3 8h10M5.5 2.5 8 5l2.5-2.5M5.5 13.5 8 11l2.5 2.5',
   }
-  const stroke = name === 'caret' || name === 'close' || name === 'eyeOff' || name === 'bell' || name === 'pick'
+  const stroke = name !== 'eye' && name !== 'gear'
   return (
     <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden="true">
       <path
@@ -235,8 +246,10 @@ export function ChartCell({
   onScaleMenu,
   onNotice,
   syncCrosshair,
+  syncTime,
   drawingSelectRequest,
   priceAxisVisible,
+  dataWindow,
 }: ChartCellProps) {
   const [liveState, setLiveState] = useState<LiveBar | null>(null)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
@@ -245,6 +258,9 @@ export function ChartCell({
   const [ctlOpenFor, setCtlOpenFor] = useState<string | null>(null)
   const [panes, setPanes] = useState<{ list: PaneInfo[]; axisWidth: number }>({ list: [], axisWidth: 64 })
   const [compareInfo, setCompareInfo] = useState<CompareInfo[]>([])
+  // 지표 칸 보기: 접은 칸은 기기에 기억하고 모든 분할 칸이 함께 쓴다. 최대화는 이 칸에서만, 새로고침하면 풀린다.
+  const collapsedPanes = useCollapsedPanes()
+  const [maximizedPane, setMaximizedPane] = useState<string | null>(null)
   const [narrow, setNarrow] = useState(false)
   const chartWrapRef = useRef<HTMLDivElement>(null)
 
@@ -620,6 +636,33 @@ export function ChartCell({
     [pricePrecision],
   )
   // Chart 는 memo 다 — 십자선을 옮겨 범례만 바뀔 때 차트·그리기 오버레이까지 다시 그리지 않게, 넘기는 콜백을 고정한다.
+  // 지표 칸을 가진 지표들 — 목록 순서가 곧 칸 순서다. 세트 지표는 칸이 여럿이어도 한 덩어리로 옮긴다.
+  const paneOwners = useMemo(() => {
+    const ids: string[] = []
+    for (const c of parts) {
+      if (c.overlay || c.isVolume) continue
+      const owner = c.parentId ?? c.instanceId
+      if (!ids.includes(owner)) ids.push(owner)
+    }
+    return ids
+  }, [parts])
+  /** 지표 칸을 위(-1)·아래(+1) 칸과 자리를 바꾼다 — 지표 목록에서 두 지표의 자리를 바꾸므로 모든 분할 칸에 같이 적용된다. */
+  const movePane = useCallback(
+    (ownerId: string, direction: -1 | 1) => {
+      const at = paneOwners.indexOf(ownerId)
+      const other = at < 0 ? undefined : paneOwners[at + direction]
+      const a = indicators.findIndex((i) => i.id === ownerId)
+      const b = indicators.findIndex((i) => i.id === other)
+      if (a < 0 || b < 0) return
+      const next = [...indicators]
+      next[a] = indicators[b]
+      next[b] = indicators[a]
+      onIndicatorsChange(next)
+    },
+    [paneOwners, indicators, onIndicatorsChange],
+  )
+  // 최대화한 칸의 지표가 사라졌으면(삭제·숨김) 최대화도 없던 것으로 본다.
+  const maxPane = maximizedPane !== null && partById[maximizedPane] ? maximizedPane : null
   const handleReachStart = useCallback(() => void loadOlder(), [loadOlder])
   const handlePanes = useCallback((list: PaneInfo[], axisWidth: number) => setPanes({ list, axisWidth }), [])
   // 미니창(PiP)은 보기 전용이다 — 설정·알림 창이 본 창에 뜨므로 범례 조작 버튼을 두지 않는다.
@@ -637,6 +680,55 @@ export function ChartCell({
 
   const fmtPrice = (v: number) => formatPrice(v, pricePrecision)
 
+  // 데이터 창 — 범례와 같은 봉·같은 형식의 값을 한 표로 올린다. 범례가 바뀌는 렌더마다 다시 올린다(열려 있을 때만).
+  useEffect(() => {
+    if (!dataWindow) return
+    const sections: DataWindowSection[] = []
+    if (legendCandle) {
+      const color = legendUp ? settings.upColor : settings.downColor
+      const sign = legendUp ? '+' : ''
+      sections.push({
+        title: '봉',
+        entries: [
+          { label: '시각', text: makeTimeFormatter(settings.timezone, INTERVAL_SECONDS[interval] < 86400)(legendCandle.time as Time) },
+          { label: '시가', text: fmtPrice(legendCandle.open), color },
+          { label: '고가', text: fmtPrice(legendCandle.high), color },
+          { label: '저가', text: fmtPrice(legendCandle.low), color },
+          { label: '종가', text: fmtPrice(legendCandle.close), color },
+          { label: '변동', text: `${sign}${fmtPrice(legendChange)} (${sign}${legendChangePct.toFixed(2)}%)`, color },
+          { label: '거래량', text: formatVolume(legendCandle.volume) },
+        ],
+      })
+    }
+    for (const part of parts) {
+      const legend = indicatorLegend(part, hoverTime, fmtPrice)
+      // 이름 없는 선이 여럿이면(멀티 이동평균) 순서 번호를 붙인다 — 값의 색이 선 색이고, 순서는 제목의 기간 순서다.
+      const unnamed = legend.filter((e) => !e.label).length
+      let nth = 0
+      const entries = legend.map((e) => ({ label: e.label ?? (unnamed > 1 ? `선 ${++nth}` : '값'), text: e.text, color: e.color }))
+      if (entries.length > 0) sections.push({ title: part.title, entries })
+    }
+    if (compareInfo.length > 0) {
+      sections.push({
+        title: '비교',
+        entries: compareInfo.map((c) => ({
+          label: shortSymbol(c.symbol),
+          text: `${c.changePct >= 0 ? '+' : ''}${c.changePct.toFixed(2)}%`,
+          color: c.color,
+        })),
+      })
+    }
+    dataWindowStore.set({
+      title: `${description} · ${INTERVAL_INFO[interval].short}`,
+      hovering: hoverTime !== null && legendCandle?.time === hoverTime,
+      sections,
+    })
+  })
+  useEffect(() => {
+    if (!dataWindow) return
+    return () => dataWindowStore.set(null)
+  }, [dataWindow])
+
   /** POC 칸을 차트 알림과 잇는다. 글자는 React 가 아니라 이 함수와 onVolumeProfilePoc 가 채운다. */
   const bindPoc = (id: string, el: HTMLElement | null) => {
     if (!el) {
@@ -648,9 +740,15 @@ export function ChartCell({
     el.textContent = price === null ? '—' : fmtPrice(price)
   }
 
-  /** 범례 한 줄. 조작 버튼(숨기기·설정·알림·삭제)은 원래 지표 전체에 건다 — 세트의 어느 줄에서 눌러도 같다. */
-  const renderIndicatorRow = (inst: IndicatorInstance, comp: ComputedIndicator | null) => {
+  /**
+   * 범례 한 줄. 조작 버튼(숨기기·설정·알림·삭제)은 원래 지표 전체에 건다 — 세트의 어느 줄에서 눌러도 같다.
+   * ownPane 이면 지표 칸의 줄이다 — 칸 옮기기·최대화·접기 버튼을 더한다.
+   */
+  const renderIndicatorRow = (inst: IndicatorInstance, comp: ComputedIndicator | null, ownPane = false) => {
     const rowKey = comp?.instanceId ?? inst.id
+    const paneAt = ownPane ? paneOwners.indexOf(inst.id) : -1
+    const paneMax = ownPane && maxPane === rowKey
+    const paneFolded = ownPane && collapsedPanes.includes(rowKey)
     const entries = comp && inst.visible ? indicatorLegend(comp, hoverTime, fmtPrice) : []
     const open = ctlOpen === rowKey
     return (
@@ -719,6 +817,55 @@ export function ChartCell({
                 <Ctl name="bell" />
               </button>
             )}
+            {ownPane && (
+              <>
+                <button
+                  type="button"
+                  className="pane-first"
+                  {...tip('위로', '이 지표 칸을 한 칸 위로 옮깁니다. 모든 분할 칸에 같이 적용됩니다.')}
+                  aria-label="칸을 위로"
+                  disabled={paneAt <= 0}
+                  onClick={() => movePane(inst.id, -1)}
+                >
+                  <Ctl name="up" />
+                </button>
+                <button
+                  type="button"
+                  {...tip('아래로', '이 지표 칸을 한 칸 아래로 옮깁니다. 모든 분할 칸에 같이 적용됩니다.')}
+                  aria-label="칸을 아래로"
+                  disabled={paneAt < 0 || paneAt >= paneOwners.length - 1}
+                  onClick={() => movePane(inst.id, 1)}
+                >
+                  <Ctl name="down" />
+                </button>
+                <button
+                  type="button"
+                  className={paneMax ? 'active' : undefined}
+                  {...tip('최대화', '이 지표 칸만 크게 봅니다. 한 번 더 누르면 돌아옵니다.')}
+                  aria-label="칸 최대화"
+                  aria-pressed={paneMax}
+                  onClick={() => {
+                    if (!paneMax) setPaneCollapsed(rowKey, false)
+                    setMaximizedPane(paneMax ? null : rowKey)
+                  }}
+                >
+                  <Ctl name="maximize" />
+                </button>
+                <button
+                  type="button"
+                  className={paneFolded ? 'active' : undefined}
+                  {...tip('접기', '지표는 그대로 두고 이 칸을 이름 줄만 남게 접습니다. 한 번 더 누르면 펴집니다.')}
+                  aria-label="칸 접기"
+                  aria-pressed={paneFolded}
+                  onClick={() => {
+                    if (paneMax) setMaximizedPane(null)
+                    setPaneCollapsed(rowKey, !paneFolded)
+                  }}
+                >
+                  <Ctl name="fold" />
+                </button>
+              </>
+            )}
             <button type="button" {...tip('삭제', '이 지표를 차트에서 뺍니다.')} aria-label="삭제" onClick={() => removeIndicator(inst.id)}>
               <Ctl name="close" />
             </button>
@@ -779,10 +926,13 @@ export function ChartCell({
           onContextMenu={onContextMenu}
           onNotice={onNotice}
           syncCrosshair={syncCrosshair}
+          syncTime={syncTime}
           drawingSelectRequest={drawingSelectRequest}
           onEditIndicator={legendControls ? onEditIndicator : undefined}
           onVolumeProfilePoc={onVolumeProfilePoc}
           priceAxisVisible={priceAxisVisible}
+          maximizedPane={maxPane}
+          collapsedPanes={collapsedPanes}
         />
 
         {/* 트레이딩뷰식 범례(왼쪽 위). */}
@@ -894,7 +1044,7 @@ export function ChartCell({
             if (!part || !inst) return null
             return (
               <div className="tv-osc-legend" key={pane.instanceId} style={{ top: `${pane.top + 4}px` }}>
-                {renderIndicatorRow(inst, part)}
+                {renderIndicatorRow(inst, part, true)}
               </div>
             )
           })}

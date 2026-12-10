@@ -4,25 +4,39 @@
  *  - 바이낸스 선물·현물: 결합 웹소켓(봉 약 250ms~2s + 체결마다, 미니 티커 1~2s)
  *  - 업비트: 웹소켓 체결·시세. 봉 스트림이 없어 받은 최신 봉에 체결을 쌓아 봉을 만든다(주기 경계에서 새 봉).
  *  - 야후: 웹소켓이 없어 화면이 보이는 동안만 폴링한다(차트 7초, 시세 15초). 숨기면 멈추고 돌아오면 바로 한 번.
+ *  - 호가창: 바이낸스 선물·현물은 상위 20단계, 업비트는 15단계를 웹소켓으로 통째로 받는다. 야후는 호가가 없다.
  *
  * 웹소켓은 끊기면 지수 백오프(1s → 30s)로 다시 붙고, 핸드셰이크만 되고 조용한 연결은 감시 타이머로 끊는다.
  */
 import { barStart } from './bars'
 import {
   combinedStreamUrl,
+  depthStreamUrl,
   klineStreamName,
   normalizeMiniTicker,
+  normalizeStreamDepth,
   normalizeStreamKline,
   toStreamSymbol,
   type AggTradeEvent,
   type CombinedStreamMessage,
+  type DepthStreamEvent,
   type KlineStreamEvent,
   type MiniTickerEvent,
+  type OrderBook,
 } from './binance'
 import { marketOf, nativeSymbol, symbolId } from './ids'
 import { fetchLatest, fetchTickers, rateLimitedUntil } from './index'
 import type { Candle, Interval, MarketId, Ticker24h } from './types'
-import { UPBIT_WS, upbitSubscribe, type UpbitTickerMessage, type UpbitTradeMessage } from './upbit'
+import {
+  UPBIT_WS,
+  upbitOrderbookCode,
+  upbitSubscribe,
+  type UpbitOrderbookMessage,
+  type UpbitTickerMessage,
+  type UpbitTradeMessage,
+} from './upbit'
+
+export type { OrderBook }
 
 export type LiveStatus = 'idle' | 'connecting' | 'open' | 'closed'
 
@@ -389,4 +403,59 @@ export function subscribeTickers(symbols: string[], onTicker: (t: Ticker24h) => 
   return () => {
     for (const stop of stops) stop()
   }
+}
+
+/* ── 호가창 ─────────────────────────────────────────────── */
+
+/** 업비트에서 받을 호가 단계 수. */
+const UPBIT_BOOK_LEVELS = 15
+
+/**
+ * 호가창 상위 단계(bids 는 높은 가격부터, asks 는 낮은 가격부터). 올 때마다 통째로 넘긴다 — 받는 쪽이 그리는 횟수를 줄인다.
+ * 호가가 없는 시장(야후)은 아무것도 하지 않는다(market/ids 의 supportsOrderBook 로 미리 가린다). 반환값으로 멈춘다.
+ */
+export function subscribeOrderBook(
+  symbol: string,
+  onBook: (book: OrderBook) => void,
+  onStatus?: (status: LiveStatus) => void,
+): () => void {
+  const market = marketOf(symbol)
+  if (market === 'yahoo') {
+    onStatus?.('idle')
+    return () => {}
+  }
+  onStatus?.('connecting')
+  if (market === 'upbit') {
+    const code = nativeSymbol(symbol)
+    return openSocket({
+      url: UPBIT_WS,
+      idleMs: 150000,
+      ping: { payload: 'PING', everyMs: UPBIT_PING_MS },
+      onOpen: (ws) => {
+        ws.send(upbitSubscribe(['orderbook'], [upbitOrderbookCode(code, UPBIT_BOOK_LEVELS)]))
+        onStatus?.('open')
+      },
+      onClose: () => onStatus?.('closed'),
+      onMessage: (text) => {
+        const m = parse<UpbitOrderbookMessage>(text)
+        if (!m || m.ty !== 'orderbook' || m.cd !== code || !Array.isArray(m.obu)) return
+        onBook({
+          bids: m.obu.map((u) => [u.bp, u.bs]),
+          asks: m.obu.map((u) => [u.ap, u.as]),
+          time: m.tms,
+        })
+      },
+    })
+  }
+  return openSocket({
+    url: depthStreamUrl(market === 'bspot' ? 'spot' : 'futures', nativeSymbol(symbol)),
+    // 호가는 조용한 종목도 초마다 온다.
+    idleMs: 20000,
+    onOpen: () => onStatus?.('open'),
+    onClose: () => onStatus?.('closed'),
+    onMessage: (text) => {
+      const data = parse<CombinedStreamMessage<DepthStreamEvent>>(text)?.data
+      if (data) onBook(normalizeStreamDepth(data))
+    },
+  })
 }

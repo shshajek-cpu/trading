@@ -193,7 +193,20 @@ export interface UpbitTickerMessage {
 }
 
 /** 구독 요청 본문. types 마다 codes 를 받는다. */
-export function upbitSubscribe(types: ('trade' | 'ticker')[], codes: string[]): string {
+/** SIMPLE 형식 호가. obu = 좋은 가격부터 단계별 매도가·매수가(ap·bp)와 잔량(as·bs), tms = 시각(ms). */
+export interface UpbitOrderbookMessage {
+  ty: 'orderbook'
+  cd: string
+  tms: number
+  obu: { ap: number; bp: number; as: number; bs: number }[]
+}
+
+/** 호가 구독 코드 — 마켓 뒤에 `.단계 수`를 붙이면 그만큼만 온다. */
+export function upbitOrderbookCode(code: string, levels: number): string {
+  return `${code}.${levels}`
+}
+
+export function upbitSubscribe(types: ('trade' | 'ticker' | 'orderbook')[], codes: string[]): string {
   return JSON.stringify([
     { ticket: `trading-${Math.random().toString(36).slice(2, 10)}` },
     ...types.map((type) => ({ type, codes })),

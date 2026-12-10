@@ -14,7 +14,6 @@ import {
   type Pt,
 } from './geometry'
 import {
-  FIB_LEVELS,
   fibExtensionSpan,
   fibPrice,
   fibTimeZoneXs,
@@ -23,7 +22,7 @@ import {
   resolvePts,
   textBox,
 } from './render'
-import { FIB_EXT_LEVELS, fibExtensionPrice } from './studies'
+import { fibExtensionPrice, fibLevelsOf } from './studies'
 import { hitToolA, isToolA } from './toolsA'
 import { hitGroupB } from './toolsB'
 
@@ -175,7 +174,7 @@ function hitBody(
       const x1 = Math.min(a.x, b.x)
       const x2 = Math.max(a.x, b.x)
       if (p.x < x1 - tol || p.x > x2 + tol) return false
-      return FIB_LEVELS.some((lvl) => {
+      return fibLevelsOf(d).some((lvl) => {
         const y = coords.priceToY(fibPrice(d, lvl))
         return y !== null && Math.abs(p.y - y) <= tol
       })
@@ -190,7 +189,7 @@ function hitBody(
       const [x1, x2] = fibExtensionSpan(a, b, c)
       if (p.x < x1 - tol || p.x > x2 + tol) return false
       const [p1, p2, p3] = d.points
-      return FIB_EXT_LEVELS.some((lvl) => {
+      return fibLevelsOf(d).some((lvl) => {
         const y = coords.priceToY(fibExtensionPrice(p1.price, p2.price, p3.price, lvl))
         return y !== null && Math.abs(p.y - y) <= tol
       })

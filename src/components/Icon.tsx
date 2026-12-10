@@ -33,6 +33,8 @@ export type IconName =
   | 'discover'
   | 'sync'
   | 'trade'
+  | 'orderBook'
+  | 'dataWindow'
   // chart types
   | 'typeBars'
   | 'typeCandles'
@@ -247,6 +249,20 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M9 6 L9 22 M5 10 L9 6 L13 10" {...S} />
       <path d="M19 22 L19 6 M15 18 L19 22 L23 18" {...S} />
+    </>
+  ),
+  // 호가창: 위는 오른쪽에 붙은 매도 잔량, 아래는 왼쪽에 붙은 매수 잔량 막대.
+  orderBook: (
+    <>
+      <path d="M9 7 H22 M14 11 H22" {...S} />
+      <path d="M6 17 H14 M6 21 H19" {...S} />
+    </>
+  ),
+  // 데이터 창: 이름·값 두 열짜리 표.
+  dataWindow: (
+    <>
+      <rect x={5} y={6} width={18} height={16} rx={1.5} {...S} />
+      <path d="M5 11.5 h18 M5 16.5 h18 M12 6 v16" {...S} />
     </>
   ),
   typeBars: (

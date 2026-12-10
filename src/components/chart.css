@@ -194,10 +194,13 @@
 .tv-ind-row.open {
   background: color-mix(in srgb, var(--tv-elevated) 85%, transparent);
 }
-/* 손가락: 접힌 버튼이 눌리지 않게 숨기고, 펴면 누르기 쉬운 크기로. */
+/* 손가락: 접힌 버튼이 눌리지 않게 숨기고, 펴면 누르기 쉬운 크기로. 버튼이 많은 지표 칸 줄은 좁은 화면에서 다음 줄로 넘긴다. */
 @media (hover: none) {
   .tv-ind-row:not(.open) .tv-ind-ctl {
     display: none;
+  }
+  .tv-ind-row.open {
+    flex-wrap: wrap;
   }
   .tv-ind-row.open .tv-ind-ctl button {
     width: 30px;
@@ -226,6 +229,19 @@
   background: var(--tv-hover);
   color: var(--tv-text);
 }
+/* 지표 칸 조작(위·아래·최대화·접기) — 지표 조작 버튼과 조금 띄우고, 켜진 것은 강조색, 못 누르는 것은 흐리게. */
+.tv-ind-ctl button.pane-first {
+  margin-left: 4px;
+}
+.tv-ind-ctl button.active {
+  color: var(--tv-accent);
+}
+.tv-ind-ctl button:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+  color: var(--tv-text-dim);
+}
 .tv-ind-row.compare button {
   opacity: 0;
 }
@@ -240,6 +256,8 @@
   z-index: 5;
   font-size: var(--tv-fs-sm);
   pointer-events: none;
+  /* 줄이 가격 축 위로 넘어가지 않게 — 넘치는 조작 버튼은 다음 줄로 간다(폰). */
+  max-width: calc(100% - 20px);
 }
 .tv-osc-legend button {
   pointer-events: auto;

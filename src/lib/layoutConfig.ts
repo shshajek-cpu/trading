@@ -52,14 +52,16 @@ export interface LayoutState {
   syncChartType: boolean
   /** 심볼을 바꾸면 모든 칸에 같이 적용한다(한 종목을 여러 주기로 볼 때). */
   syncSymbol: boolean
+  /** 한 칸의 시간축을 옮기면(스크롤·확대) 다른 칸이 같은 시각을 따라간다. */
+  syncTime: boolean
 }
 
 /** 레이아웃 메뉴 "모든 칸에 같이 적용" 항목. */
-export type LayoutSyncKey = 'chartType' | 'symbol'
+export type LayoutSyncKey = 'chartType' | 'symbol' | 'time'
 export type LayoutSync = Record<LayoutSyncKey, boolean>
 
 export function layoutSync(state: LayoutState): LayoutSync {
-  return { chartType: state.syncChartType, symbol: state.syncSymbol }
+  return { chartType: state.syncChartType, symbol: state.syncSymbol, time: state.syncTime }
 }
 
 /* ── 격자 ─────────────────────────────────────────────────────────── */
@@ -295,6 +297,7 @@ export interface LayoutControls {
 export const LAYOUT_SYNC_ITEMS: { key: LayoutSyncKey; label: string }[] = [
   { key: 'symbol', label: '심볼' },
   { key: 'chartType', label: '차트 종류' },
+  { key: 'time', label: '시간(스크롤·확대)' },
 ]
 
 const STORAGE_KEY = 'trading.layout.v1'
@@ -311,6 +314,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   cells: DEFAULT_SYMBOLS.map((s) => cell(s, '1m')),
   syncChartType: true,
   syncSymbol: false,
+  syncTime: false,
 }
 
 /** 다중 시간대 프리셋. 한 종목을 여러 주기로 동시에 본다. */
@@ -375,6 +379,7 @@ export function loadLayout(): LayoutState {
       cells: toCells(p.cells),
       syncChartType: typeof p.syncChartType === 'boolean' ? p.syncChartType : true,
       syncSymbol: p.syncSymbol === true,
+      syncTime: p.syncTime === true,
     }
   } catch {
     return DEFAULT_LAYOUT

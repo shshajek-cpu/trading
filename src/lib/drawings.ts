@@ -61,6 +61,8 @@ export interface DrawingStyle {
   vwapBands?: 0 | 1 | 2
   /** 바 패턴이 복사한 봉: 첫 봉 시가 기준 상대값 [시, 고, 저, 종]. */
   bars?: number[][]
+  /** 피보나치 되돌림·확장에 그릴 레벨(오름차순). 없으면 기본 표(chart/drawing/studies). */
+  fibLevels?: number[]
 }
 
 export interface Drawing {

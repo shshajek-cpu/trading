@@ -47,6 +47,11 @@ export function isSymbolId(symbol: string): boolean {
 }
 
 /** 모의 선물거래는 바이낸스 USDT-M 선물에서만 된다(호가·마크가·펀딩·OKX 규칙이 선물 전용). */
+/** 호가창을 받을 수 있는 종목인가 — 야후(주식·지수)는 호가를 주지 않는다. */
+export function supportsOrderBook(symbol: string): boolean {
+  return marketOf(symbol) !== 'yahoo'
+}
+
 export function supportsPaperTrading(symbol: string): boolean {
   return marketOf(symbol) === 'binance'
 }

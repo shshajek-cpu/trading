@@ -118,6 +118,7 @@ import type { ChartMenuRequest } from './lib/chartMenu'
 import { INTERVAL_SECONDS } from './lib/intervals'
 import { TOOL_SHORTCUTS, type ShortcutId } from './lib/shortcuts'
 import { createLiveStore, useLiveStore, type LiveStore } from './lib/liveStore'
+import { closeDrawingSettings, drawingSettingsStore, openDrawingSettings } from './lib/drawingSettings'
 
 const TOAST_MS = 6000
 const COMPARE_SCALE_MSG = '비교 중에는 퍼센트 눈금만 쓸 수 있습니다'
@@ -140,8 +141,11 @@ const LAZY = {
   discover: () => import('./components/DiscoverPanel'),
   mtf: () => import('./components/MtfPanel'),
   order: () => import('./components/trade/OrderPanel'),
+  orderBook: () => import('./components/widgets/OrderBookWidget'),
+  dataWindow: () => import('./components/widgets/DataWindow'),
   mobileTrade: () => import('./components/trade/MobileTrade'),
   indicatorSettings: () => import('./components/IndicatorSettingsDialog'),
+  drawingSettings: () => import('./components/DrawingSettingsDialog'),
 }
 const WatchlistWidget = lazy(() => LAZY.watchlist().then((m) => ({ default: m.WatchlistWidget })))
 const SymbolDetails = lazy(() => LAZY.symbolDetails().then((m) => ({ default: m.SymbolDetails })))
@@ -152,8 +156,11 @@ const PinPanel = lazy(() => LAZY.pins().then((m) => ({ default: m.PinPanel })))
 const DiscoverPanel = lazy(() => LAZY.discover().then((m) => ({ default: m.DiscoverPanel })))
 const MtfPanel = lazy(() => LAZY.mtf().then((m) => ({ default: m.MtfPanel })))
 const OrderPanel = lazy(() => LAZY.order().then((m) => ({ default: m.OrderPanel })))
+const OrderBookWidget = lazy(() => LAZY.orderBook().then((m) => ({ default: m.OrderBookWidget })))
+const DataWindow = lazy(() => LAZY.dataWindow().then((m) => ({ default: m.DataWindow })))
 const MobileTrade = lazy(() => LAZY.mobileTrade().then((m) => ({ default: m.MobileTrade })))
 const IndicatorSettingsDialog = lazy(() => LAZY.indicatorSettings().then((m) => ({ default: m.IndicatorSettingsDialog })))
+const DrawingSettingsDialog = lazy(() => LAZY.drawingSettings().then((m) => ({ default: m.DrawingSettingsDialog })))
 /**
  * 첫 화면을 그리고 이만큼 뒤에 떼어 둔 조각을 미리 받아 둔다. 처음 열 때 빈 자리가 덜 보이고, 열어 둔 탭이 새 배포를
  * 받은 뒤(서비스워커가 옛 파일을 지운다)에도 아직 안 연 위젯이 열린다.
@@ -468,6 +475,13 @@ function App() {
     canUndo,
     canRedo,
   } = useDrawings(handleCross)
+  // 설정 창을 열어 둔 그림(선택 도구 막대·우클릭 메뉴가 연다). 그 그림이 사라지면(삭제·다른 기기에서 지움) 창도 닫는다 —
+  // 열어 둔 채로 두면 되돌리기로 그림이 돌아올 때 창이 불쑥 뜬다.
+  const settingsDrawingId = useLiveStore(drawingSettingsStore)
+  const settingsDrawing = settingsDrawingId === null ? null : (drawings.find((d) => d.id === settingsDrawingId) ?? null)
+  useEffect(() => {
+    if (settingsDrawingId !== null && !settingsDrawing) closeDrawingSettings()
+  }, [settingsDrawingId, settingsDrawing])
 
   // 아직 울리지 않은 선 알림 — 화면 밖 종목 시세 구독과 알림 배지에 쓴다. 그림을 끌 때마다 다시 구독하지 않게 종목으로 비교한다.
   const lineAlertList = drawings.filter(
@@ -575,6 +589,8 @@ function App() {
               : prev.cells,
         }
       }
+      // 시간축은 켜는 순간 사용자가 마지막으로 만진 칸의 구간으로 차트가 스스로 맞춘다(chart/timeSync).
+      if (key === 'time') return { ...prev, syncTime: on }
       return {
         ...prev,
         syncChartType: on,
@@ -1013,6 +1029,17 @@ function App() {
       else if (id === 'alerts') setMobileTab('alerts')
       else if (id === 'discover') setMobileTab('explore')
       else if (id === 'objectTree' || id === 'pins' || id === 'sync' || id === 'trade') setMobileSheet(id)
+      // 호가는 폰에서 거래 시트의 한 갈래다. 데이터 창은 커서로 봉을 짚어 보는 창이라 폰에는 없다.
+      else if (id === 'orderBook') setMobileSheet('trade')
+    },
+    [isMobile],
+  )
+
+  /** 호가창에서 가격을 눌렀다 — 주문창을 열고 그 가격을 지정가로 채운다. */
+  const pickBookPrice = useCallback(
+    (symbol: string, price: number) => {
+      setTradeDraft({ symbol, price, type: 'limit', nonce: Date.now() })
+      if (!isMobile) setWidgetOpen('trade')
     },
     [isMobile],
   )
@@ -1095,6 +1122,7 @@ function App() {
             { icon: <ToolIcon name="clone" size={18} /> },
           ),
           item('복사', () => copyDrawing(d), { icon: icon('copy'), shortcut: 'Ctrl+C' }),
+          item('설정…', () => openDrawingSettings(d.id), { icon: icon('settings') }),
           divider,
           item('맨 앞으로 가져오기', () => reorderDrawing(d.id, 'front'), { icon: icon('arrowUp') }),
           item('맨 뒤로 보내기', () => reorderDrawing(d.id, 'back'), { icon: icon('arrowDown') }),
@@ -1274,6 +1302,8 @@ function App() {
         onScaleMenu={isMobile ? () => setMobileSheet('scale') : undefined}
         onNotice={pushToast}
         syncCrosshair
+        syncTime={layoutState.syncTime && count > 1}
+        dataWindow={isActive && !isMobile && widgetOpen === 'dataWindow'}
         drawingSelectRequest={drawingSelect?.cell === index ? drawingSelect.req : null}
         // 폰에서는 가격 축을 끌 수 있다(분할 칸이 좁을 때). 데스크톱은 늘 보인다.
         priceAxisVisible={!isMobile || prefs.mobilePriceAxis}
@@ -1408,6 +1438,17 @@ function App() {
             onDraftApplied={() => setTradeDraft(null)}
           />
         )
+      case 'orderBook':
+        return (
+          <OrderBookWidget
+            symbol={activeSymbol}
+            infos={symbols}
+            onPickPrice={supportsPaperTrading(activeSymbol) ? (price) => pickBookPrice(activeSymbol, price) : undefined}
+            variant={variant}
+          />
+        )
+      case 'dataWindow':
+        return <DataWindow />
       case 'sync':
         return (
           <SyncPanel
@@ -1550,6 +1591,18 @@ function App() {
       <ContextMenu at={chartMenu} entries={chartMenu ? chartMenuEntries(chartMenu) : []} onClose={closeChartMenu} />
 
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} settings={settings} onChange={setSettings} />
+
+      {settingsDrawing && (
+        <LazySlot label="그림 설정">
+          <DrawingSettingsDialog
+            drawing={settingsDrawing}
+            timezone={settings.timezone}
+            pricePrecision={priceDecimals(settingsDrawing.symbol, symbols)}
+            onUpdate={updateDrawing}
+            onClose={closeDrawingSettings}
+          />
+        </LazySlot>
+      )}
 
       {editIndicatorId !== null && (
         <LazySlot label="지표 설정">
@@ -1735,6 +1788,7 @@ function App() {
                   onSelectSymbol={setCellSymbol}
                   draft={tradeDraft}
                   onDraftApplied={() => setTradeDraft(null)}
+                  onPickPrice={(price) => pickBookPrice(activeSymbol, price)}
                 />
               </LazySlot>
             ),
