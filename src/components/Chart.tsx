@@ -21,6 +21,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts'
 import { fetchCandles, OLDER_CHUNK } from '../lib/market'
+import { candleKey } from '../lib/market/candleCache'
 import type { Candle, Interval } from '../lib/market/types'
 import { INTERVAL_SECONDS } from '../lib/intervals'
 import { isChannelKind, isMoveKind, priceBand, PRICE_ALERT_KIND_LABELS, type PriceAlert } from '../lib/alertRules'
@@ -38,13 +39,16 @@ import { TradeOverlay } from '../chart/trade/TradeOverlay'
 import { Coords } from '../chart/drawing/coords'
 import { distToSegment, type Pt } from '../chart/drawing/geometry'
 import {
-  baselineBaseValue,
   createMainSeries,
-  mainSeriesData,
-  mainSeriesPoint,
+  emptyTail,
+  fillMainSeries,
+  putMainBar,
+  putTailChange,
   type MainSeries,
   type MainSeriesColors,
+  type SeriesTail,
 } from '../chart/series'
+import type { LiveBar, LiveFeed } from '../chart/liveFeed'
 import { makeTickFormatter, makeTimeFormatter, formatCountdown, formatPrice, priceFormatter, barCloseTime } from '../chart/format'
 import { BandFillPrimitive } from '../chart/bandFill'
 import { ColumnHighlightPrimitive } from '../chart/columnHighlight'
@@ -104,6 +108,13 @@ export interface ChartProps {
   exhausted?: boolean
   /** 지금 봉이 캐시에서 꺼낸 것뿐이다(곧 새로 받은 봉으로 이어진다) — 기간 버튼이 요청한 구간을 그때 다시 맞춘다. */
   stale?: boolean
+  /**
+   * 실시간 봉 통로 — 틱은 React 상태를 거치지 않고 여기로 바로 와서 끝 봉·현재가 선·배지만 고친다.
+   * candles 에 섞여 오는 실시간 봉은 그보다 드물게 바뀐다(범례·지표·그리기용).
+   */
+  liveFeed?: LiveFeed
+  /** 통로로 온 실시간 봉을 그릴지 — 리플레이 중에는 끈다(candles 만 그린다). 기본 켬. */
+  live?: boolean
   /** 크로스헤어가 가리키는 봉 시각(없으면 null). */
   onHoverTime?: (time: number | null) => void
   /** 오실레이터 패널 위치 + 가격축 너비. */
@@ -273,6 +284,8 @@ export const Chart = memo(function Chart({
   onReachStart,
   exhausted,
   stale,
+  liveFeed,
+  live = true,
   onHoverTime,
   onPanes,
   replayPick,
@@ -316,6 +329,27 @@ export const Chart = memo(function Chart({
   const prevDataRef = useRef<Candle[]>([])
   const lastSeriesRef = useRef<MainSeries | null>(null)
 
+  // 이 칸이 지금 보는 종목·주기와, 시리즈에 실제로 들어 있는 봉의 종목·주기. 둘이 다르면(종목·주기를 막 바꿈)
+  // 차트·시리즈는 그대로 두고 봉만 갈아 끼운다(3).
+  const dataKey = candleKey(symbol, interval)
+  const propKeyRef = useRef(dataKey)
+  propKeyRef.current = dataKey
+  const dataKeyRef = useRef(dataKey)
+  const dataIntervalRef = useRef(interval)
+  // 메인 시리즈 끝 봉의 기록(끝 봉만 고쳐 넣을 때 쓴다)과, 통로로 마지막에 온 실시간 봉.
+  const tailRef = useRef<SeriesTail>(emptyTail())
+  const liveRef = useRef<LiveBar | null>(null)
+  const liveOnRef = useRef(live)
+  liveOnRef.current = live
+  /** 지금 차트 맨 끝 봉 — 통로로 온 실시간 봉이 목록의 마지막 봉과 같은 봉이거나 그 뒤면 그 봉, 아니면 목록의 마지막 봉. */
+  const lastBar = useCallback((): Candle | undefined => {
+    const list = candlesRef.current
+    const last = list[list.length - 1]
+    const bar = liveRef.current
+    if (last && bar && liveOnRef.current && bar.key === propKeyRef.current && bar.candle.time >= last.time) return bar.candle
+    return last
+  }, [])
+
   const indicatorSeriesRef = useRef(new Map<string, IndicatorSeries>())
   const indicatorLevelsRef = useRef(new Map<string, AppliedLevels>())
   const appliedLinesRef = useRef(new Map<string, AppliedLine>())
@@ -331,7 +365,7 @@ export const Chart = memo(function Chart({
 
   const effectiveScale: ScaleMode = compare.length > 0 ? 'percent' : scaleMode
 
-  // ── 1) 차트 인스턴스: 마운트 시 한 번만. ─────────────────────────────
+  // ── 1) 차트 인스턴스: 마운트 시 한 번만. 종목·주기를 바꿔도 다시 만들지 않는다(봉만 갈아 끼운다 — 3). ──
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -360,14 +394,15 @@ export const Chart = memo(function Chart({
       firstTimeRef.current = null
       prevDataRef.current = []
       lastSeriesRef.current = null
+      tailRef.current = emptyTail()
     }
   }, [])
 
   // ── 2) 메인 시리즈: 차트 종류/색이 바뀌면 통째로 갈아끼운다. ──────────
   const createKey = `${chartType}|${settings.theme}|${settings.upColor}|${settings.downColor}`
-  // 어떤 차트 종류로 만든 시리즈인지 기억한다. 종류를 바꾼 직후 한 번은 옛 시리즈가 남아 있는데,
+  // 어떤 차트 종류·색으로 만든 시리즈인지 기억한다. 종류·색을 바꾼 직후 한 번은 이미 지운 옛 시리즈가 상태에 남아 있는데,
   // 그때 새 종류의 데이터 모양(예: 히스토그램에 OHLC)을 넣으면 lightweight-charts 가 예외를 던진다.
-  const seriesTypeRef = useRef(new WeakMap<MainSeries, ChartType>())
+  const seriesMadeForRef = useRef(new WeakMap<MainSeries, string>())
   // 시리즈를 갈아끼우면 시간축 보이는 구간이 데이터 밖으로 밀려 빈 차트가 된다.
   // 옛 시리즈를 지우기 직전 구간을 적어 두고, 새 시리즈에 데이터를 넣은 뒤 되돌린다(TradingView와 같은 동작).
   const swapRangeRef = useRef<LogicalRange | null>(null)
@@ -424,7 +459,7 @@ export const Chart = memo(function Chart({
     } catch {
       /* 순서를 못 바꿔도 차트는 그려진다 */
     }
-    seriesTypeRef.current.set(series, chartType)
+    seriesMadeForRef.current.set(series, createKey)
     // 이 시리즈에 붙던 알림선·핀 마커는 옛 시리즈와 함께 사라졌으니 참조를 비운다.
     alertLinesRef.current.clear()
     markersRef.current = null
@@ -440,20 +475,64 @@ export const Chart = memo(function Chart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createKey])
 
-  // ── 3) 메인 데이터: 첫 로드/과거 붙임은 setData, 실시간 틱은 update(). ─
+  // ── 3) 메인 데이터: 첫 로드·과거 붙임·종목/주기 바꿈은 통째로, 실시간 틱은 끝 봉만. ─
+  // 통로로 온 실시간 봉을 시리즈 끝에 얹는 일(3b)과 현재가 선 맞추기(8b)는 렌더마다 새로 잡아 ref 에 둔다 —
+  // 통로 구독·그리기 콜백처럼 React 밖에서 불려도 늘 지금 시리즈·색을 본다.
+  const applyLiveRef = useRef<() => void>(() => {})
+  const syncPriceLineRef = useRef<() => void>(() => {})
+  /** 마지막으로 반영한 live 값 — 리플레이를 드나들었는지 가린다. */
+  const liveAppliedRef = useRef(live)
   useEffect(() => {
     const series = mainSeries
-    if (!series || candles.length === 0) return
-    if (seriesTypeRef.current.get(series) !== chartType) return
-    const prev = prevDataRef.current
+    const chart = chartRef.current
+    if (!series || !chart) return
+    if (seriesMadeForRef.current.get(series) !== createKey) return
     const seriesChanged = lastSeriesRef.current !== series
+    const liveToggled = liveAppliedRef.current !== live
+
+    const switched = dataKeyRef.current !== dataKey
+    if (switched) {
+      // 종목·주기가 바뀌었다. 차트와 시리즈는 그대로 두고 봉만 갈아 끼운다 — 확대 정도(봉 간격)는 TradingView 처럼 유지한다.
+      const intervalChanged = dataIntervalRef.current !== interval
+      dataKeyRef.current = dataKey
+      dataIntervalRef.current = interval
+      prevDataRef.current = []
+      firstTimeRef.current = null
+      fittedRef.current = false
+      pendingRangeRef.current = null
+      // 차트 종류까지 함께 바뀌었으면(레이아웃 불러오기) 옛 종목에서 보던 구간을 새 종목에 되돌리지 않는다.
+      swapRangeRef.current = null
+      // 옛 종목·주기의 지표 선이 남아 있으면 그 시각들이 시간축에 섞여, 아래에서 맞추는 보이는 구간이 어긋난다.
+      // 여기서 비우고, 6) 이 새 봉으로 계산한 값을 통째로 넣는다.
+      for (const s of indicatorSeriesRef.current.values()) s.setData([])
+      appliedLinesRef.current.clear()
+      // 비교 종목은 주기가 바뀌었을 때만 비운다(7 이 새 주기로 다시 받는다). 종목만 바꿨으면 그대로 맞다.
+      if (intervalChanged) for (const s of compareSeriesRef.current.values()) s.setData([])
+      // 가격대가 다른 종목일 수 있다 — 끌어서 고정해 둔 눈금을 풀어 새 봉·지표가 화면 밖에 남지 않게 한다
+      // (가격 칸은 4 가 부모 상태까지 맞춘다).
+      for (const pane of chart.panes()) {
+        try {
+          pane.priceScale('right').applyOptions({ autoScale: true })
+        } catch {
+          /* 눈금이 아직 없는 칸 */
+        }
+      }
+    }
+
+    if (candles.length === 0) {
+      // 새 종목의 봉이 아직 없다(받아 둔 것도 없음) — 옛 종목 봉을 새 이름 아래 남겨 두지 않는다.
+      if (switched) {
+        series.setData([])
+        tailRef.current = emptyTail()
+      }
+      return
+    }
     lastSeriesRef.current = series
+    liveAppliedRef.current = live
+    const prev = prevDataRef.current
 
     const full = () => {
-      series.setData(mainSeriesData(chartType, candles, colors) as never)
-      if (chartType === 'baseline') {
-        series.applyOptions({ baseValue: { type: 'price', price: baselineBaseValue(candles) } } as never)
-      }
+      tailRef.current = fillMainSeries(series, chartType, candles, colors)
     }
 
     // 실시간 틱(마지막 봉 갱신/새 봉)인지 — 이때는 사용자가 보던 구간을 건드리지 않는다.
@@ -462,54 +541,46 @@ export const Chart = memo(function Chart({
       full()
       const saved = swapRangeRef.current
       swapRangeRef.current = null
+      // saved 는 옛 시리즈가 들고 있던 목록의 봉 번호다. 되돌리기 전에 과거가 앞에 붙으면(시리즈를 갈아끼우는 순간
+      // 구간이 흔들려 '과거 더 불러오기'가 걸린다) 그 번호는 붙은 봉 수만큼 옛 봉을 가리킨다 — 첫 봉 시각으로 맞춘다.
+      const savedFirst = prev[0]?.time ?? candles[0].time
       // lightweight-charts 는 시리즈를 갈아끼운 직후 새 시리즈의 봉을 시간축에 반영하지 못해
       // 보이는 구간이 null(빈 차트)로 남는 경우가 있다. 다음 틱이 와야 풀린다.
       // 두 프레임 뒤 같은 데이터를 한 번 더 넣어 시간축을 다시 계산시키고, 이전 구간을 되돌린다.
-      const chart = chartRef.current
-      if (chart) {
-        const data = mainSeriesData(chartType, candles, colors)
-        const count = candles.length
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            if (chartRef.current !== chart || lastSeriesRef.current !== series) return
-            const ts = chart.timeScale()
-            if (!ts.getVisibleLogicalRange()) series.setData(data as never)
-            if (saved) ts.setVisibleLogicalRange(saved)
-            const now = ts.getVisibleLogicalRange()
-            if (!now || now.to < 0 || now.from > count) {
-              ts.setVisibleLogicalRange({ from: Math.max(0, count - 150), to: count + 1 })
-            }
-          }),
-        )
-      }
-    } else if (chartType === 'heikinAshi') {
-      // HA 는 직전 봉에 의존하므로 통째로 다시 그린다(이 종류만 예외).
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (chartRef.current !== chart || lastSeriesRef.current !== series) return
+          const ts = chart.timeScale()
+          // 그 사이 목록이 바뀌었으면 시리즈에는 그 목록이 들어 있다 — 같은 것을 다시 넣는다.
+          const shown = prevDataRef.current
+          if (!ts.getVisibleLogicalRange() && shown.length > 0) {
+            tailRef.current = fillMainSeries(series, chartType, shown, colors)
+            applyLiveRef.current()
+          }
+          if (saved) {
+            const shift = Math.max(0, shown.findIndex((c) => c.time === savedFirst))
+            ts.setVisibleLogicalRange({ from: saved.from + shift, to: saved.to + shift })
+          }
+          const now = ts.getVisibleLogicalRange()
+          if (!now || now.to < 0 || now.from > shown.length) {
+            ts.setVisibleLogicalRange({ from: Math.max(0, shown.length - 150), to: shown.length + 1 })
+          }
+        }),
+      )
+    } else if (liveToggled) {
+      // 리플레이를 드나들었다 — 통로로 얹어 둔 실시간 봉이 남지 않게 목록대로 다시 넣는다.
       full()
-      tick = candles.length === prev.length || candles.length === prev.length + 1
-    } else if (
-      prev.length > 0 &&
-      candles.length === prev.length &&
-      candles[candles.length - 1].time === prev[prev.length - 1].time
-    ) {
-      series.update(mainSeriesPoint(chartType, candles[candles.length - 1], colors) as never)
-      tick = true
-    } else if (
-      prev.length > 0 &&
-      candles.length === prev.length + 1 &&
-      candles[candles.length - 2].time === prev[prev.length - 1].time
-    ) {
-      // 막 끝난 봉의 마지막 값(마감 틱)이 아직 안 들어갔을 수 있다 — 그 봉을 먼저 고치고 새 봉을 붙인다.
-      series.update(mainSeriesPoint(chartType, candles[candles.length - 2], colors) as never)
-      series.update(mainSeriesPoint(chartType, candles[candles.length - 1], colors) as never)
+    } else if (putTailChange(series, chartType, candles, prev, colors, tailRef.current)) {
+      // 끝 봉만 달라졌다(같은 봉의 새 값, 또는 새 봉 하나) — 그 봉만 넣었다.
       tick = true
     } else {
       // 과거가 앞에 붙었으면 보이는 구간을 밀어 화면이 튀지 않게 한다.
       const prependedCount = candles.findIndex((c) => c.time === firstTimeRef.current)
       const prepended = firstTimeRef.current !== null && prependedCount > 0 ? prependedCount : 0
-      const keepRange = prepended ? chartRef.current?.timeScale().getVisibleLogicalRange() : null
+      const keepRange = prepended ? chart.timeScale().getVisibleLogicalRange() : null
       full()
       if (keepRange) {
-        chartRef.current?.timeScale().setVisibleLogicalRange({
+        chart.timeScale().setVisibleLogicalRange({
           from: keepRange.from + prepended,
           to: keepRange.to + prepended,
         })
@@ -518,13 +589,38 @@ export const Chart = memo(function Chart({
 
     firstTimeRef.current = candles[0]?.time ?? null
     prevDataRef.current = candles
+    // 목록으로 온 마지막 봉은 통로로 먼저 온 값보다 한 박자 늦을 수 있다 — 통로의 봉이 같은 봉이거나 그 뒤면 다시 얹는다.
+    applyLiveRef.current()
     if (!fittedRef.current) {
-      // TradingView처럼 기본 봉 간격으로 최근 봉을 오른쪽 여백과 함께 보여 준다(1000봉을 한 화면에 욱여넣지 않는다).
-      chartRef.current?.timeScale().scrollToRealTime()
+      // TradingView처럼 최근 봉을 오른쪽 여백과 함께 보여 준다(1000봉을 한 화면에 욱여넣지 않는다).
+      // 종목·주기를 바꾼 뒤에도 여기로 온다 — 과거로 밀어 보던 중이었어도 미끄러지지 않고 바로 최근 봉으로 간다.
+      const ts = chart.timeScale()
+      ts.scrollToPosition(ts.options().rightOffset, false)
       fittedRef.current = true
     }
     if (!tick) applyPendingRange()
-  }, [candles, mainSeries, chartType, colors, applyPendingRange])
+  }, [candles, mainSeries, chartType, colors, createKey, applyPendingRange, dataKey, interval, live])
+
+  // ── 3b) 실시간 틱 — 통로(liveFeed)로 온 봉을 React 를 거치지 않고 시리즈 끝에 바로 넣는다. ──
+  // 가격이 움직이는 모습(끝 봉·현재가 선·배지)은 여기서 그린다. candles 로 오는 실시간 봉은 범례·지표용으로 드물게 바뀐다.
+  applyLiveRef.current = () => {
+    const bar = liveRef.current
+    const series = mainSeries
+    if (!bar || !series || !live || bar.key !== dataKeyRef.current) return
+    // 아직 봉을 채우지 않은 시리즈(차트 종류를 막 바꿈)에는 얹지 않는다 — 3) 이 채운 뒤 다시 부른다.
+    if (lastSeriesRef.current !== series || seriesMadeForRef.current.get(series) !== createKey) return
+    const tail = tailRef.current
+    // 목록이 이미 더 새 봉까지 받았으면(다시 받기) 통로의 봉은 지난 것이다.
+    if (bar.candle.time < tail.time) return
+    if (putMainBar(series, chartType, bar.candle, colors, tail)) syncPriceLineRef.current()
+  }
+  useEffect(() => {
+    if (!liveFeed) return
+    return liveFeed.subscribe((bar) => {
+      liveRef.current = bar
+      applyLiveRef.current()
+    })
+  }, [liveFeed])
 
   // 거래소에 과거가 더 없다는 소식은 봉 변화 없이 올 수도 있다(빈 응답) — 좇던 목표를 그때 정리한다.
   useEffect(() => {
@@ -542,7 +638,9 @@ export const Chart = memo(function Chart({
   // 넘기면 캔들이 화면 밖에 남아 빈 차트가 된다(차트를 위아래로 끌면 auto 가 꺼지고, 그 상태가
   // 저장돼 주기·종목·차트 종류를 바꾸거나 새로고침할 때마다 빈 화면이 됐다).
   // TradingView 처럼 새 시리즈는 항상 auto 로 시작하고, 꺼져 있었다면 부모 상태도 켠다.
+  // 종목·주기를 바꿔 봉만 갈아 끼운 때도 같다 — 가격대가 달라 수동 눈금이면 새 봉이 화면 밖에 남는다.
   const scaleSeriesRef = useRef<MainSeries | null>(null)
+  const scaleKeyRef = useRef(dataKey)
   // 차트에 마지막으로 넣은(또는 부모에 알린) 자동 스케일 값. 차트 쪽 값이 이와 달라졌으면 사용자가
   // 축을 끌었거나(꺼짐) 더블클릭했다(켜짐)는 뜻이다. 부모 prop 과 비교하면 새 prop 이 아직 차트에
   // 들어가기 전 보고가 끼어 사용자의 전환을 되돌릴 수 있어 이 값과 비교한다.
@@ -550,8 +648,9 @@ export const Chart = memo(function Chart({
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || !mainSeries) return
-    const fresh = scaleSeriesRef.current !== mainSeries
+    const fresh = scaleSeriesRef.current !== mainSeries || scaleKeyRef.current !== dataKey
     scaleSeriesRef.current = mainSeries
+    scaleKeyRef.current = dataKey
     const auto = fresh || autoScale
     chart.priceScale('right').applyOptions({
       mode: SCALE_MODE_MAP[effectiveScale],
@@ -560,7 +659,7 @@ export const Chart = memo(function Chart({
     })
     appliedAutoRef.current = auto
     if (fresh && !autoScale) cbRef.current.onAutoScaleChange?.(true)
-  }, [effectiveScale, autoScale, invertScale, mainSeries])
+  }, [effectiveScale, autoScale, invertScale, mainSeries, dataKey])
 
   // ── 4b) 가격 포맷: 천단위 구분 + 심볼 정밀도(축·라벨·카운트다운 공통). ─
   useEffect(() => {
@@ -904,6 +1003,8 @@ export const Chart = memo(function Chart({
   // 시리즈 기본 가격선 대신 직접 그린다: 하이킨 아시에서도 실제 종가에 맞춰야 하고,
   // 축 라벨은 카운트다운 배지가 따로 그리므로 선만 필요하다.
   const priceLineRef = useRef<IPriceLine | null>(null)
+  // 선에 넣어 둔 값 — 같으면 다시 넣지 않는다(틱마다 불린다).
+  const priceLineShownRef = useRef({ visible: false, price: NaN, color: '' })
   useEffect(() => {
     const series = mainSeries
     if (!series || !settings.showPriceLine) return
@@ -916,6 +1017,7 @@ export const Chart = memo(function Chart({
       axisLabelVisible: false,
     })
     priceLineRef.current = line
+    priceLineShownRef.current = { visible: false, price: NaN, color: '' }
     return () => {
       priceLineRef.current = null
       try {
@@ -925,15 +1027,28 @@ export const Chart = memo(function Chart({
       }
     }
   }, [mainSeries, settings.showPriceLine])
-  useEffect(() => {
+  syncPriceLineRef.current = () => {
     const line = priceLineRef.current
-    const last = candles[candles.length - 1]
-    if (!line || !last) return
-    line.applyOptions({
-      price: last.close,
-      color: last.close >= last.open ? settings.upColor : settings.downColor,
-      lineVisible: true,
-    })
+    if (!line) return
+    const shown = priceLineShownRef.current
+    const last = lastBar()
+    if (!last) {
+      // 종목을 바꿔 봉이 아직 없다 — 옛 종목의 현재가 선을 남기지 않는다.
+      if (shown.visible) {
+        shown.visible = false
+        line.applyOptions({ lineVisible: false })
+      }
+      return
+    }
+    const color = last.close >= last.open ? settings.upColor : settings.downColor
+    if (shown.visible && shown.price === last.close && shown.color === color) return
+    shown.visible = true
+    shown.price = last.close
+    shown.color = color
+    line.applyOptions({ price: last.close, color, lineVisible: true })
+  }
+  useEffect(() => {
+    syncPriceLineRef.current()
   }, [candles, mainSeries, settings.showPriceLine, settings.upColor, settings.downColor])
 
   // ── 9) 핀 마커. ──────────────────────────────────────────────────────
@@ -1244,7 +1359,7 @@ export const Chart = memo(function Chart({
     // 화면에 넣어 둔 값 — 같으면 DOM 을 건드리지 않는다(그릴 때마다 불린다).
     const shown = { visible: false, top: NaN, width: -1, color: '', price: NaN, countdown: '' }
     const place = () => {
-      const last = candlesRef.current[candlesRef.current.length - 1]
+      const last = lastBar()
       const y = last ? series.priceToCoordinate(last.close) : null
       if (!last || y === null) {
         if (shown.visible) {
@@ -1281,7 +1396,7 @@ export const Chart = memo(function Chart({
     }
     const tick = () => {
       place()
-      const last = candlesRef.current[candlesRef.current.length - 1]
+      const last = lastBar()
       if (!countdownRow || !last) return
       // 마감 시각은 barCloseTime 이 준다(월봉은 UTC 다음 달 1일). 마감이 지났는데 새 봉이
       // 아직 안 온 짧은 구간엔 다음 주기까지 감아 표시한다.
@@ -1307,7 +1422,7 @@ export const Chart = memo(function Chart({
         /* 차트 종류를 바꿔 시리즈가 먼저 사라졌으면 함께 떨어졌다 */
       }
     }
-  }, [interval, mainSeries, settings.showCountdown, settings.showLastPriceLabel, settings.upColor, settings.downColor, priceAxisVisible])
+  }, [interval, mainSeries, settings.showCountdown, settings.showLastPriceLabel, settings.upColor, settings.downColor, priceAxisVisible, lastBar])
 
   // ── 14) 오실레이터 패널 위치 + 자동스케일 상태 보고, 패널 크기 저장. ──
   // oscKey 는 오실레이터 패널 구성(종류·개수)의 정체성이다. 이 값이 바뀔 때만 패널이 새로 쌓이므로
@@ -1418,7 +1533,7 @@ export const Chart = memo(function Chart({
           ctx.fillStyle = palette.text
           ctx.font = `600 14px ${CHART_FONT}`
           ctx.textBaseline = 'middle'
-          const last = candlesRef.current[candlesRef.current.length - 1]
+          const last = lastBar()
           const ohlc = last
             ? `  O ${formatPrice(last.open)}  H ${formatPrice(last.high)}  L ${formatPrice(last.low)}  C ${formatPrice(last.close)}`
             : ''
@@ -1468,7 +1583,7 @@ export const Chart = memo(function Chart({
     }
     registerChart(cellIndex, handle)
     return () => registerChart(cellIndex, null)
-  }, [cellIndex, symbol, interval, palette, applyPendingRange])
+  }, [cellIndex, symbol, interval, palette, applyPendingRange, lastBar])
 
   // ── 16) 시간 기준 세로 커서 고정 — 스크롤·확대·크기 변화에 맞춰 세로선과 시각 라벨을 옮긴다. ─
   const lockLineRef = useRef<HTMLDivElement>(null)
@@ -1533,6 +1648,8 @@ export const Chart = memo(function Chart({
       <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
       {chartRef.current && mainSeries && (
         <DrawingOverlay
+          // 종목·주기가 바뀌면 오버레이는 새로 만든다 — 그리던 선·선택이 다른 종목으로 넘어가지 않게.
+          key={`drawing|${dataKey}`}
           chart={chartRef.current}
           series={mainSeries}
           candles={candles}
@@ -1555,7 +1672,7 @@ export const Chart = memo(function Chart({
         />
       )}
       {chartRef.current && mainSeries && (
-        <TradeOverlay chart={chartRef.current} series={mainSeries} symbol={symbol} interactive={overlayEnabled} />
+        <TradeOverlay key={`trade|${dataKey}`} chart={chartRef.current} series={mainSeries} symbol={symbol} interactive={overlayEnabled} />
       )}
       <div ref={replayLineRef} className="replay-preview-line" style={{ display: 'none' }} />
       <div ref={lockLineRef} className="cursor-lock-line" style={{ display: 'none' }} />

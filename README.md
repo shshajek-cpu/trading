@@ -136,6 +136,8 @@ CCI, OBV, 윌리엄스 %R, MFI, ADX, 모멘텀, ROC, 어썸 오실레이터, 아
 저장할 때 진행 중이던 마지막 봉은 그 봉이 끝난 뒤에는 버리고, 마지막 봉이 900봉 넘게 지난 묶음은 쓰지 않는다. 받아 둔 봉만 보이는 채
 새로 받기에 실패하면 칸 위에 「최근 봉을 받지 못했습니다」를 띄우고 8초 뒤 다시 받는다(성공할 때까지). 관심 목록 행·상단 주기 버튼에
 마우스를 올리면 그 차트의 봉을 미리 받아 둔다(바이낸스만, 한 번에 둘까지). 지표는 1초마다 다시 계산하되 달라진 끝 점만 차트에 넣는다.
+종목·주기를 바꿔도 차트를 다시 만들지 않고 봉만 갈아 끼운다 — 확대 정도(봉 간격)는 그대로 두고 최근 봉으로 옮기며, 가격 눈금은 자동으로 되돌린다.
+실시간 틱은 React 상태를 거치지 않고 차트의 끝 봉·현재가 선·배지에 바로(한 프레임에 한 번) 들어가고, 범례·지표가 읽는 값은 0.2초에 한 번 바뀐다.
 
 **기타** — 다크/라이트 테마, 차트 설정(색·상태 줄·스케일·캔버스·시간대·알림), 빠른 검색(Ctrl+K — 기능·종목·지표),
 TradingView식 우클릭 메뉴(차트 영역·그림·가격축·시간축)와 단축키(도움말: 메뉴 → 키보드 단축키),
@@ -155,7 +157,7 @@ src/
   components/         셸(TopToolbar, BottomBar, WidgetBar, MainMenuDrawer, 대화상자),
                       ChartCell/Chart, 지표·심볼·알림 대화상자, widgets/, ui/(Popover, Dialog)
   styles/motion.css   들어올 때의 움직임·버튼 누름 표시(규칙은 UI-GUIDE 1절)
-  chart/              메인 시리즈·커스텀 시리즈·지표 계산 연결(compute)·지표 값 넣기(plotData), drawing/(그리기 엔진), trade/(모의거래 차트 선)
+  chart/              메인 시리즈(series)·봉 넣기(mainData)·실시간 통로(liveFeed)·커스텀 시리즈·지표 계산 연결(compute)·지표 값 넣기(plotData), drawing/(그리기 엔진), trade/(모의거래 차트 선)
   hooks/              데이터(봉 useKlines·실시간 useLiveCandles·시세 useTicker24h/useMiniTickers·심볼 useSymbols), 알림, 관심 목록, 그리기, 동기화, 단축키, 모의거래(usePaperTrading)
   lib/market/         시장 공급자 층: 심볼 id·주기 계획(ids), 봉 경계·묶기(bars), 바이낸스 선물·현물·업비트·야후 어댑터, 봉·시세 창구(index), 실시간(live), 봉 캐시·미리 받기(candleCache)
   lib/                지표 수식, 설정 모델(지표·차트·레이아웃·그림), paper/(모의거래 엔진·규칙·계약)

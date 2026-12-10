@@ -7,6 +7,7 @@ import { useTicker24h } from '../hooks/useTicker24h'
 import { useSymbols } from '../hooks/useSymbols'
 import type { Candle, Interval } from '../lib/market/types'
 import { rateLimitedUntil } from '../lib/market'
+import { candleKey } from '../lib/market/candleCache'
 import { exchangeLabel, shortSymbol } from '../lib/symbols'
 import { marketOf } from '../lib/market/ids'
 import type { ChartSettings } from '../lib/chartSettings'
@@ -21,6 +22,7 @@ import { computeFeatures, MIN_HISTORY, type FeatureSet } from '../lib/features'
 import { CHART_PALETTES } from '../lib/theme'
 import { computeIndicator, displayParts, indicatorLegend, type ComputedIndicator } from '../chart/compute'
 import { formatPrice, barCloseTime } from '../chart/format'
+import { createLiveFeed, type LiveBar } from '../chart/liveFeed'
 import { getChart } from '../lib/chartRegistry'
 import type { ChartMenuRequest } from '../lib/chartMenu'
 import { tip } from '../lib/tooltip'
@@ -31,6 +33,12 @@ import './indicators.css'
 const STALE_MS = 15000
 /** 업비트는 체결로만 봉이 움직인다 — 거래가 뜸한 종목에서 헛 재조회를 하지 않게 길게 둔다. */
 const UPBIT_STALE_MS = 120000
+
+/**
+ * 범례·지표·그리기 오버레이가 읽는 실시간 봉(React 상태)을 올리는 간격.
+ * 차트의 끝 봉·현재가 선·배지는 이와 별개로 틱마다(한 프레임에 한 번) 통로로 바로 그린다.
+ */
+const LIVE_STATE_MS = 200
 
 /** 리플레이 속도(봉당 ms). */
 const REPLAY_SPEEDS: { label: string; ms: number }[] = [
@@ -230,7 +238,7 @@ export function ChartCell({
   drawingSelectRequest,
   priceAxisVisible,
 }: ChartCellProps) {
-  const [liveCandle, setLiveCandle] = useState<Candle | null>(null)
+  const [liveState, setLiveState] = useState<LiveBar | null>(null)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
   const [collapsed, setCollapsed] = useState(() => loadLegendCollapsed(cellIndex))
   // 손가락으로 지표 줄을 눌러 조작 버튼을 편 지표(마우스는 올리기만 해도 보인다).
@@ -252,6 +260,9 @@ export function ChartCell({
   const { candles, stale, loading, error, reload, loadOlder, loadingOlder, exhausted, commit } = useKlines(symbol, interval)
   const infos = useSymbols([symbol, ...compare])
   const symbolInfo = infos.find((i) => i.symbol === symbol)
+  // 이 칸이 지금 보는 종목·주기. 실시간 봉에 붙여 두고, 다른 종목·주기의 봉이 늦게 와도 섞지 않는다.
+  const seriesKey = candleKey(symbol, interval)
+  const liveCandle = liveState?.key === seriesKey ? liveState.candle : null
 
   const lastTickRef = useRef(0)
   const onPriceRef = useRef(onPrice)
@@ -259,25 +270,41 @@ export function ChartCell({
   const lastRestCandleRef = useRef<Candle | null>(null)
   lastRestCandleRef.current = candles[candles.length - 1] ?? null
 
-  // 봉(약 250ms)·체결(거래마다) 이벤트는 초당 수십 번 온다. 매번 다시 그리지 않고
-  // 가장 최신 값만 모아 한 프레임에 한 번 반영한다. 알림 검사는 250ms에 한 번이면 충분하다.
-  const pendingRef = useRef<Candle | null>(null)
-  const liveRef = useRef<Candle | null>(null)
+  // 봉(약 250ms)·체결(거래마다) 이벤트는 초당 수십 번 온다. 가장 최신 값만 모아 한 프레임에 한 번 반영한다.
+  //  - 차트(끝 봉·현재가 선·배지)에는 통로(liveFeed)로 바로 넣는다 — React 를 거치지 않는다.
+  //  - 범례·지표·그리기 오버레이가 읽는 React 상태는 LIVE_STATE_MS 에 한 번만 올린다.
+  //  - 알림 검사(onPrice)는 250ms에 한 번이면 충분하다.
+  const [liveFeed] = useState(createLiveFeed)
+  const pendingRef = useRef<LiveBar | null>(null)
+  const liveRef = useRef<LiveBar | null>(null)
   const frameRef = useRef(0)
   const priceSentAtRef = useRef(0)
+  const stateSentAtRef = useRef(0)
+  const stateTimerRef = useRef(0)
+  /** 지금 실시간 봉을 React 상태에 올린다. */
+  const publishLive = useCallback(() => {
+    window.clearTimeout(stateTimerRef.current)
+    stateTimerRef.current = 0
+    stateSentAtRef.current = performance.now()
+    if (liveRef.current) setLiveState(liveRef.current)
+  }, [])
   const flushLive = useCallback(() => {
     frameRef.current = 0
     const next = pendingRef.current
-    if (!next) return
     pendingRef.current = null
+    if (!next || next.key !== seriesKey) return
     liveRef.current = next
-    setLiveCandle(next)
+    liveFeed.push(next)
+    // 마지막으로 올린 지 LIVE_STATE_MS 가 지났으면 바로, 아니면 그때 한 번(그 사이 온 값 중 마지막 것이 올라간다).
+    const wait = stateSentAtRef.current + LIVE_STATE_MS - performance.now()
+    if (wait <= 0) publishLive()
+    else if (!stateTimerRef.current) stateTimerRef.current = window.setTimeout(publishLive, wait)
     const now = Date.now()
     if (now - priceSentAtRef.current >= 250) {
       priceSentAtRef.current = now
-      onPriceRef.current(symbol, next.close)
+      onPriceRef.current(symbol, next.candle.close)
     }
-  }, [symbol])
+  }, [symbol, seriesKey, liveFeed, publishLive])
   const scheduleFlush = useCallback(() => {
     if (!frameRef.current) frameRef.current = requestAnimationFrame(flushLive)
   }, [flushLive])
@@ -285,35 +312,53 @@ export function ChartCell({
   const handleCandle = useCallback(
     (candle: Candle) => {
       lastTickRef.current = Date.now()
-      // 새 봉이 시작되면 방금 끝난 봉을 목록에 확정한다. 차트에는 받아 둔 목록 + 진행 중인 봉 하나만 얹히므로,
+      const held = pendingRef.current ?? liveRef.current
+      const current = held?.key === seriesKey ? held.candle : null
+      const bar: LiveBar = { key: seriesKey, candle }
+      if (!current || candle.time <= current.time) {
+        pendingRef.current = bar
+        scheduleFlush()
+        return
+      }
+      // 새 봉이 시작됐다 — 방금 끝난 봉을 목록에 확정한다. 차트에는 받아 둔 목록 + 진행 중인 봉 하나만 얹히므로,
       // 확정하지 않으면 지켜보는 동안 끝난 봉들이 사라지고 새 봉이 한참 전 봉 옆에 붙어 가격이 뚝 끊겨 보인다.
-      const current = pendingRef.current ?? liveRef.current
-      if (current && candle.time > current.time) commit(current)
-      pendingRef.current = candle
-      scheduleFlush()
+      commit(current)
+      // 끝난 봉의 마지막 값과 새 봉을 차트에 바로 넣고, 새 봉은 React 상태에도 지금 올린다 — 확정한 봉과 같은 렌더에 그려진다.
+      // LIVE_STATE_MS 뒤로 미루면 그 사이 확정한 봉이 상태에 남아 있던 옛 틱으로 덮인다.
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = 0
+      pendingRef.current = null
+      liveFeed.push({ key: seriesKey, candle: current })
+      liveRef.current = bar
+      liveFeed.push(bar)
+      publishLive()
     },
-    [scheduleFlush, commit],
+    [seriesKey, scheduleFlush, commit, liveFeed, publishLive],
   )
 
   // 체결로 현재 봉의 종가·고가·저가·거래량을 바로 움직인다. 봉 이벤트가 오면 그 값으로 바로잡힌다.
   const handleTrade = useCallback(
     (price: number, qty: number, timeMs: number) => {
       lastTickRef.current = Date.now()
-      const base = pendingRef.current ?? liveRef.current ?? lastRestCandleRef.current
+      const held = pendingRef.current ?? liveRef.current
+      const base = (held?.key === seriesKey ? held.candle : null) ?? lastRestCandleRef.current
       if (!base) return
       const t = Math.floor(timeMs / 1000)
       // 봉의 마감(월봉은 28~31일 가변)을 넘긴 체결은 현재 봉에 섞지 않는다.
       if (t < base.time || t >= barCloseTime(base.time, interval)) return
       pendingRef.current = {
-        ...base,
-        close: price,
-        high: Math.max(base.high, price),
-        low: Math.min(base.low, price),
-        volume: base.volume + qty,
+        key: seriesKey,
+        candle: {
+          ...base,
+          close: price,
+          high: Math.max(base.high, price),
+          low: Math.min(base.low, price),
+          volume: base.volume + qty,
+        },
       }
       scheduleFlush()
     },
-    [interval, scheduleFlush],
+    [seriesKey, interval, scheduleFlush],
   )
 
   // 종목·주기가 바뀌거나 칸이 사라지면 쌓아 둔 실시간 값을 버린다.
@@ -321,6 +366,8 @@ export function ChartCell({
     () => () => {
       cancelAnimationFrame(frameRef.current)
       frameRef.current = 0
+      window.clearTimeout(stateTimerRef.current)
+      stateTimerRef.current = 0
       pendingRef.current = null
       liveRef.current = null
     },
@@ -362,15 +409,12 @@ export function ChartCell({
     return () => ro.disconnect()
   }, [])
 
-  // 심볼/주기 변경 시 이전 실시간 봉 폐기.
-  const seriesKey = `${symbol}-${interval}`
   const seriesKeyRef = useRef(seriesKey)
   // 종목·주기를 바꾼 순간의 봉 목록 — 비어 있거나 캐시에서 꺼낸 봉이다. 거래소에서 새로 받으면 목록이 바뀐다.
   const staleCandlesRef = useRef<Candle[] | null>(null)
   if (seriesKeyRef.current !== seriesKey) {
     seriesKeyRef.current = seriesKey
     staleCandlesRef.current = candles
-    if (liveCandle !== null) setLiveCandle(null)
   }
   // 지금 종목·주기의 봉을 거래소에서 받았는가. 캐시에서 꺼낸 봉(stale)은 차트에는 바로 그리지만,
   // 최근 봉이 빠져 있을 수 있어 리플레이 스냅샷에는 쓰지 않는다.
@@ -462,14 +506,26 @@ export function ChartCell({
 
   // 지표 계산: 봉 수·첫 봉이 바뀌면(새 봉·과거 불러오기·리플레이) 바로, 진행 중인 봉은 1초에 한 번
   // 다시 계산한다(요건: ≤1/s). 거래량 급증처럼 봉이 끝나기 전에 보여야 하는 지표가 실시간으로 따라간다.
-  const [indicatorCandles, setIndicatorCandles] = useState(chartCandles)
-  if (chartCandles.length !== indicatorCandles.length || chartCandles[0]?.time !== indicatorCandles[0]?.time) {
-    setIndicatorCandles(chartCandles)
+  // 봉과 그 봉의 종목·주기를 함께 든다 — 받아 둔 봉으로 바로 넘어가면 종목만 다르고 봉 수·첫 봉 시각이 같을 수 있다
+  // (그러면 옛 종목 봉으로 계산한 선이 새 종목 차트에 1초 가까이 남는다).
+  const [indicatorSource, setIndicatorSource] = useState({ key: seriesKey, candles: chartCandles })
+  if (
+    indicatorSource.key !== seriesKey ||
+    chartCandles.length !== indicatorSource.candles.length ||
+    chartCandles[0]?.time !== indicatorSource.candles[0]?.time
+  ) {
+    setIndicatorSource({ key: seriesKey, candles: chartCandles })
   }
-  const liveCandlesRef = useRef(chartCandles)
-  liveCandlesRef.current = chartCandles
+  const indicatorCandles = indicatorSource.candles
+  const latestSourceRef = useRef(indicatorSource)
+  if (latestSourceRef.current.key !== seriesKey || latestSourceRef.current.candles !== chartCandles) {
+    latestSourceRef.current = { key: seriesKey, candles: chartCandles }
+  }
   useEffect(() => {
-    const timer = window.setInterval(() => setIndicatorCandles(liveCandlesRef.current), 1000)
+    const timer = window.setInterval(() => {
+      const latest = latestSourceRef.current
+      setIndicatorSource((prev) => (prev.key === latest.key && prev.candles === latest.candles ? prev : latest))
+    }, 1000)
     return () => window.clearInterval(timer)
   }, [])
   const computed = useMemo<ComputedIndicator[]>(
@@ -682,7 +738,6 @@ export function ChartCell({
     >
       <div className="cell-chart" ref={chartWrapRef}>
         <Chart
-          key={seriesKey}
           symbol={symbol}
           interval={interval}
           candles={chartCandles}
@@ -713,6 +768,8 @@ export function ChartCell({
           onReachStart={handleReachStart}
           exhausted={exhausted}
           stale={stale}
+          liveFeed={liveFeed}
+          live={!replay}
           onHoverTime={setHoverTime}
           onPanes={handlePanes}
           replayPick={replayPicking}

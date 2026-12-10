@@ -130,6 +130,9 @@ CSS 그리드 한 판(`.tv-app`), 칸 사이는 `--tv-gap` 거터.
 - 아이콘 버튼에는 `title` 대신 `{...tip(이름, 설명, 단축키, 방향)}`(`lib/tooltip`)을 단다. `TooltipLayer` 가 마우스를 올렸을 때 이름·단축키·설명을 띄운다. 단축키는 `shortcutKeys.label(id)` 로 사용자가 바꾼 키를 쓴다. 왼쪽 툴바는 `'right'`, 오른쪽 위젯 탭은 `'left'`.
 - `Chart` 는 `memo` 다. `ChartCell` 이 넘기는 콜백은 `useCallback` 으로 고정한다 — 십자선을 옮겨 범례만 바뀔 때 차트·그리기 오버레이까지 다시 그리지 않게.
 - 지표 선의 값은 `chart/plotData` 의 `applyPlotData` 로 넣는다(직전에 넣은 값과 견줘 끝의 점만 `update`, 아니면 `setData`). 시리즈에 `setData` 를 직접 부르지 않는다 — 지표는 1초마다 다시 계산된다.
+- `Chart` 에 `key` 를 주지 않는다 — 종목·주기를 바꿔도 같은 차트·시리즈에 봉만 갈아 끼운다(`Chart` 3번 이펙트의 `switched` 분기). 종목·주기에 묶인 것(보던 구간·기간 버튼 목표·지표 선 값·수동 가격 눈금)은 그 분기에서 비우고, 그리기·거래 오버레이는 `dataKey` 를 넣은 `key` 로 새로 만든다(둘이 형제라 `drawing|`·`trade|` 접두어로 구분한다). 종목·주기에 묶인 상태를 `Chart` 에 더하면 그 분기에서 함께 비운다.
+- 실시간 틱은 `ChartCell` 이 `chart/liveFeed` 통로로 `Chart` 에 바로 넘긴다(한 프레임에 한 번, 봉마다 종목·주기 키를 붙인다). `candles` 에 섞인 실시간 봉(React 상태)은 0.2초에 한 번만 바뀌므로, 차트 안에서 지금 끝 봉이 필요하면 `candles` 의 마지막이 아니라 `lastBar()` 를 쓴다. 리플레이 중에는 `live={false}` 로 통로를 끈다.
+- 메인 시리즈에는 `chart/mainData` 의 `fillMainSeries`(통째로)·`putMainBar`(봉 하나)로만 넣는다. 둘이 끝 봉 기록(`SeriesTail`)을 맞춰 두어야 틱을 끝 봉에만 넣을 수 있다(하이킨 아시는 직전 HA 봉에서 이어 계산한다). 통째로 넣은 뒤에는 통로의 봉을 다시 얹는다(`applyLiveRef`).
 - 봉을 받는 곳은 `useKlines` 하나고, 봉 목록은 늘 자기 (종목, 주기) 키와 한 덩어리로 든다. 캐시(`lib/market/candleCache`)에는 거래소에서 막 받았거나 실시간으로 이어 온 봉만 넣는다 — 캐시에서 꺼내기만 한 봉(`stale`)을 다시 넣지 않는다.
 - `App` 에는 시세 틱마다 바뀌는 상태를 두지 않는다 — `App` 이 다시 그리면 화면 전체가 다시 그려진다. 틱 값은 `lib/liveStore`(관심 목록 행, 활성 종목 현재가)나 모의거래 라이브 스토어(`usePaperLive`)에 두고, 쓰는 컴포넌트만 `useSyncExternalStore` 로 구독한다.
 - 닫힌 채 시작하는 위젯 페이지·대화상자는 `React.lazy` 로 나눠 열 때 불러온다(닫혀 있는 동안 상태를 들고 있어야 하는 것은 제외).
@@ -189,4 +192,6 @@ src/
                             toolsB·studiesB(패턴·엘리엇 파동·주기·말풍선 등 주석·예측·바 패턴·앵커 VWAP·앵커 볼륨 프로파일 — 그리기·잡기와 봉 계산)
   chart/crosshairSync.ts    분할 칸끼리 십자선 시각·가격을 주고받는 모듈 구독
   chart/plotData.ts         지표 선 값을 시리즈에 넣기(달라진 끝 점만 update)
+  chart/mainData.ts         메인 시리즈에 넣는 봉: 차트 종류별 모양, 통째로 채우기·끝 봉 하나 넣기(끝 봉 기록)
+  chart/liveFeed.ts         실시간 봉을 React 상태 없이 차트로 넘기는 통로(ChartCell → Chart)
 ```
